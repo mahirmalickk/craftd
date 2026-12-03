@@ -125,13 +125,11 @@ def _extract_overrides(zf: zipfile.ZipFile, game_dir: Path) -> int:
     return count
 
 
-def install(manager, client, pack: Path, launcher: str, parent: Path, name: str | None = None,
-            progress: Progress = _noop) -> Instance:
-    """Create a Prism/MultiMC instance from an .mrpack: download every mod, then copy the overrides.
+def install(manager, client, pack: Path, name: str | None = None, progress: Progress = _noop) -> Instance:
+    """Create a Craftd instance from an .mrpack: download every mod, then copy the overrides.
     If anything fails, the half-made instance is removed again."""
     index = read_index(pack)
-    inst = manager.create_in_launcher(launcher, parent, name or index.name, index.game_version, index.loader,
-                                      index.loader_version)
+    inst = manager.create(name or index.name, index.game_version, index.loader, index.loader_version)
     try:
         total = len(index.files)
         for n, f in enumerate(index.files, 1):

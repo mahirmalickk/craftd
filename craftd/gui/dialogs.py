@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
@@ -36,31 +37,15 @@ def fit_combo(combo: QComboBox, chars: int = 10) -> QComboBox:
     return combo
 
 
-def launcher_combo(app: Craftd) -> tuple[QComboBox, QLabel]:
-    """"Create in: Prism / MultiMC" (only the ones Craftd can find), plus a note when there's none."""
-    from ..launchers import LAUNCHERS, available
-    combo = QComboBox()
-    found = available(app.settings)
-    for key, folder in found.items():
-        combo.addItem(LAUNCHERS[key], key)
-        combo.setItemData(combo.count() - 1, str(folder), Qt.ItemDataRole.ToolTipRole)  # the folder, on hover
-    fit_combo(combo)
-    note = _muted("")
-    if not found:
-        combo.addItem("No launcher found", None)
-        combo.setEnabled(False)
-        note.setText("Craftd makes new instances in Prism Launcher or MultiMC, which launch the game. Install "
-                     "Prism, or set MultiMC's instances folder in Settings → General.")
-    else:
-        combo.setCurrentIndex(max(0, combo.findData(app.settings.last_launcher)))
-        note.setText("Craftd can't launch Minecraft yet, so the instance is made there, ready to play.")
-    note.setVisible(True)
-    return combo, note
+def creatable_loaders() -> list[str]:
+    """Loaders New Instance offers: the ones Craftd can launch (NeoForge and Forge come back in 1.3.2)."""
+    from ..launch import SUPPORTED_LOADERS
+    return ["vanilla"] + [key for key in LOADERS if key in SUPPORTED_LOADERS and key != "vanilla"]
 
 
 # ---------------------------------------------------------------------------------------
 class NewInstanceDialog(QDialog):
-    """Name, Minecraft version, loader, which launcher to make it in, and where to carry mods over from."""
+    """Name, Minecraft version, loader, and where to carry mods over from. The instance is Craftd's own."""
 
     def __init__(self, app: Craftd, parent=None):
         super().__init__(parent)
@@ -77,10 +62,9 @@ class NewInstanceDialog(QDialog):
         self.snapshots = QCheckBox("Show snapshots")
         self.snapshots.toggled.connect(self._fill_versions)
         self.loader = QComboBox()
-        for key in LOADERS:
+        for key in creatable_loaders():  # Vanilla first, and the default
             self.loader.addItem(LOADER_LABELS[key], key)
-
-        self.launcher, self.launcher_note = launcher_combo(app)
+        self.loader.setCurrentIndex(max(0, self.loader.findData("vanilla")))
 
         self.carry_box = QCheckBox("Carry over mods from")
         self.carry_box.setChecked(True)
@@ -94,7 +78,6 @@ class NewInstanceDialog(QDialog):
         form.addRow("Name", self.name)
         form.addRow("Minecraft", version_row)
         form.addRow("Mod loader", self.loader)
-        form.addRow("Create in", self.launcher)
 
         carry_row = QHBoxLayout()
         carry_row.addWidget(self.carry_box)
@@ -103,13 +86,11 @@ class NewInstanceDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Create")
         buttons.button(QDialogButtonBox.StandardButton.Ok).setProperty("primary", True)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(self.launcher.currentData() is not None)
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
         layout.addLayout(form)
-        layout.addWidget(self.launcher_note)
         layout.addSpacing(8)
         layout.addLayout(carry_row)
         layout.addWidget(self.carry_hint)
@@ -175,12 +156,7 @@ class NewInstanceDialog(QDialog):
         if not self.version.currentText().strip():
             QMessageBox.warning(self, "Craftd", "Pick a Minecraft version.")
             return
-        if self.launcher.currentData() is None:
-            return
         self.accept()
-
-    def launcher_key(self) -> str | None:
-        return self.launcher.currentData()
 
     def values(self) -> tuple[str, str, str, list[Instance]]:
         sources: list[Instance] = []
@@ -435,7 +411,8 @@ class SettingsDialog(QDialog):
     Appearance previews live; everything else applies on Save. Cancel puts everything back.
     Clearing the cache (Storage) happens right away, since it can't be "un-saved"."""
 
-    PAGES = ["General", "Accounts", "Appearance", "Mods", "Carry Over", "Storage", "Network", "About"]
+    PAGES = ["General", "Accounts", "Appearance", "Java", "Memory", "Mods", "Carry Over", "Storage", "Network",
+             "About"]
 
     def __init__(self, app: Craftd, themer, parent=None, page: str = "General"):
         super().__init__(parent)
@@ -453,8 +430,8 @@ class SettingsDialog(QDialog):
         self.nav.setObjectName("SettingsNav")
         self.nav.setFixedWidth(190)
         self.pages = QStackedWidget()
-        builders = [self._general, self._accounts, self._appearance, self._mods, self._carry, self._storage,
-                    self._network, self._about]
+        builders = [self._general, self._accounts, self._appearance, self._java, self._memory, self._mods,
+                    self._carry, self._storage, self._network, self._about]
         for name, build in zip(self.PAGES, builders):
             self.nav.addItem(name)
             self.pages.addWidget(self._page(name, build()))
@@ -584,7 +561,7 @@ class SettingsDialog(QDialog):
             self.prism_folder.setText(path)
 
     def _appearance(self) -> QWidget:
-        from ..settings import SYSTEM_THEME_LABEL, SYSTEM_THEME_WHERE, TEXT_SIZES, THEMES
+        from ..settings import SIDEBAR_SIDES, SYSTEM_THEME_LABEL, SYSTEM_THEME_WHERE, TEXT_SIZES, THEMES
         self.theme = QComboBox()
         for key, label in THEMES.items():
             self.theme.addItem(label, key)
@@ -596,9 +573,16 @@ class SettingsDialog(QDialog):
         form = QFormLayout()
         form.addRow("Appearance", self.theme)
         form.addRow("Text size", self.size)
+        self.sidebar_side = QComboBox()
+        for key, label in SIDEBAR_SIDES.items():
+            self.sidebar_side.addItem(label, key)
+        self.sidebar_side.setCurrentIndex(max(0, self.sidebar_side.findData(self.app.settings.sidebar_side)))
+        form.addRow("Sidebar", self.sidebar_side)
         return self._column(form, _muted("Changes show up right away. Dark is styled after the block of netherite, "
                                          f"Light after the block of iron. “{SYSTEM_THEME_LABEL}” picks one by "
-                                         f"following {SYSTEM_THEME_WHERE}."))
+                                         f"following {SYSTEM_THEME_WHERE}."),
+                            _muted("Sidebar: which side of the window your instances are on (applies when you "
+                                   "Save). You can also drag the smooth stone next to the Craftd logo across."))
 
     def _mods(self) -> QWidget:
         s = self.original
@@ -647,8 +631,16 @@ class SettingsDialog(QDialog):
         note = _muted("The cache is what Craftd can download again: it makes lists and icons load faster. "
                       "Clearing it doesn't touch your instances, mods, settings or waitlists.")
         self._fill_cache()
+        games = self.app.games
+        versions = games.installed_versions()
+        game_label = _muted((f"Minecraft {', '.join(versions)} · {human_size(games.disk_usage())}. " if versions
+                             else "None downloaded yet. ") + "Shared by all instances, so each version is "
+                            "downloaded once.")
+        open_games = QPushButton("Open Game Files Folder")
+        open_games.clicked.connect(lambda: (games.root.mkdir(parents=True, exist_ok=True), self._open(games.root)))
         return self._column(self._section("Cache"), self.cache_form, self.cache_total, note, "gap",
-                            flow_row(clear, open_data))
+                            flow_row(clear, open_data), "gap", self._section("Minecraft game files"), game_label,
+                            flow_row(open_games))
 
     def _fill_cache(self) -> None:
         while self.cache_form.rowCount():
@@ -667,6 +659,88 @@ class SettingsDialog(QDialog):
             return
         self.app.clear_cache()
         self._fill_cache()
+
+    def _java(self) -> QWidget:
+        s = self.original
+        self.java_auto = QRadioButton("Automatic (recommended)")
+        self.java_custom = QRadioButton("Use this Java:")
+        self.java_auto.setChecked(not s.java_path)
+        self.java_custom.setChecked(bool(s.java_path))
+        self.java_path = QLineEdit(s.java_path)
+        self.java_path.setPlaceholderText(r"C:\Program Files\Java\jdk-25\bin\javaw.exe" if sys.platform.startswith("win")
+                                          else "/usr/lib/jvm/java-25/bin/java")
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._pick_java)
+        path_row = QHBoxLayout()
+        path_row.addWidget(self.java_path, 1)
+        path_row.addWidget(browse)
+        self.java_custom.toggled.connect(lambda on: (self.java_path.setEnabled(on), browse.setEnabled(on)))
+        self.java_path.setEnabled(bool(s.java_path))
+        browse.setEnabled(bool(s.java_path))
+        auto_note = _muted("Automatic uses Mojang's Java for each Minecraft version, the same one the official "
+                           "launcher uses (Java 8, 17, 21 or 25), downloaded the first time a version needs it. "
+                           "Pick your own only if you know you need it: a Java that's too old or too new stops "
+                           "Minecraft from starting.")
+        from ..extras import human_size
+        runtimes = self.app.java.installed()
+        have = _muted("\n".join(f"• Java {r.version} ({r.component}) · {human_size(r.size)}" for r in runtimes)
+                      if runtimes else "None yet. Craftd gets one the first time you launch.")
+        open_btn = QPushButton("Open Java Folder")
+        open_btn.clicked.connect(lambda: (self.app.java.root.mkdir(parents=True, exist_ok=True),
+                                          self._open(self.app.java.root)))
+        self.jvm_args = QLineEdit(s.jvm_args)
+        self.jvm_args.setPlaceholderText("Leave empty unless you know you need something here")
+        args_note = _muted("Added to every launch, after Craftd's own. Memory is set on the Memory page.")
+        return self._column(self._section("Which Java"), self.java_auto, self.java_custom, path_row, auto_note,
+                            "gap", self._section("Downloaded by Craftd"), have, flow_row(open_btn),
+                            "gap", self._section("Java arguments"), self.jvm_args, args_note)
+
+    def _pick_java(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+        name = "Java (java.exe javaw.exe)" if sys.platform.startswith("win") else "Java (java)"
+        path, _ = QFileDialog.getOpenFileName(self, "Choose Java", self.java_path.text() or str(Path.home()), name)
+        if path:
+            self.java_path.setText(path)
+
+    def _memory(self) -> QWidget:
+        from ..launch import system_memory_mb
+        from ..settings import MAX_MEMORY_MB, MIN_MEMORY_MB
+        s = self.original
+        total = system_memory_mb()
+        self.max_mem = QSpinBox()
+        self.max_mem.setRange(MIN_MEMORY_MB, MAX_MEMORY_MB)
+        self.max_mem.setSingleStep(512)
+        self.max_mem.setSuffix(" MB")
+        self.max_mem.setValue(s.max_memory_mb)
+        self.min_mem = QSpinBox()
+        self.min_mem.setRange(256, MAX_MEMORY_MB)
+        self.min_mem.setSingleStep(256)
+        self.min_mem.setSuffix(" MB")
+        self.min_mem.setValue(s.min_memory_mb)
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+        form.addRow("Maximum", self.max_mem)
+        form.addRow("Minimum", self.min_mem)
+        self.mem_note = _muted("")
+        self.mem_note.setObjectName("Muted")
+
+        def update(*_):
+            mx = self.max_mem.value()
+            self.min_mem.setMaximum(mx)
+            gb = f"{mx / 1024:g} GB"
+            text = f"Minecraft can use up to {gb}."
+            if total:
+                text += f" This computer has {total / 1024:.0f} GB."
+                if mx > total * 0.75:
+                    text += " That leaves too little for Windows and everything else: try less." if \
+                        sys.platform.startswith("win") else " That leaves too little for everything else: try less."
+            self.mem_note.setText(text)
+
+        self.max_mem.valueChanged.connect(update)
+        update()
+        tips = _muted("Vanilla runs well with 2–4 GB, and most modpacks want 4–8 GB. More isn't faster: give "
+                      "Minecraft what it needs and leave the rest to your computer.")
+        return self._column(self._section("Memory for Minecraft"), form, self.mem_note, "gap", tips)
 
     def _network(self) -> QWidget:
         from ..settings import PROXY_MODES
@@ -771,6 +845,7 @@ class SettingsDialog(QDialog):
         from ..settings import Settings
         return Settings(
             theme=self.theme.currentData(), text_scale=self.size.currentData(),
+            sidebar_side=self.sidebar_side.currentData(),
             check_waitlist_on_start=self.check_waitlist.isChecked(),
             prism_folder=self.prism_folder.text().strip(), multimc_folder=self.multimc_folder.text().strip(),
             stable_first=bool(self.builds.currentData()), auto_dependencies=self.auto_deps.isChecked(),
@@ -779,7 +854,11 @@ class SettingsDialog(QDialog):
             carry_config=self.c_config.isChecked(), carry_options_servers=self.c_opts.isChecked(),
             proxy=self._proxy_mode(), proxy_host=self.proxy_host.text().strip(),
             proxy_port=self.proxy_port.value(), timeout=self.timeout.value(),
-            last_launcher=self.app.settings.last_launcher)
+            java_path=self.java_path.text().strip() if self.java_custom.isChecked() else "",
+            jvm_args=self.jvm_args.text().strip(),
+            max_memory_mb=self.max_mem.value(), min_memory_mb=min(self.min_mem.value(), self.max_mem.value()),
+            last_launcher=self.app.settings.last_launcher,
+            dismissed_imports=list(self.app.settings.dismissed_imports))
 
     def _preview(self, *_):
         from dataclasses import replace
@@ -1239,15 +1318,18 @@ class InstallPackDialog(QDialog):
         what = _muted(f"Minecraft {index.game_version} · {index.loader_text} · {len(index.files)} file(s) to "
                       "download" + (f"\n{index.summary}" if index.summary else ""))
         self.name = QLineEdit(index.name)
-        self.launcher, note = launcher_combo(app)
         form = QFormLayout()
         form.addRow("Name", self.name)
-        form.addRow("Create in", self.launcher)
+        from ..launch import can_launch
+        draft = Instance(id="__pack__", name=index.name, game_version=index.game_version, loader=index.loader,
+                         root=Path("."), game_dir=Path("."))
+        why = can_launch(draft)
+        note = _muted(f"Heads-up: {why} It installs now and launches once Craftd supports it." if why else
+                      "It becomes a Craftd instance, ready to launch.")
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
         ok.setText("Install")
         ok.setProperty("primary", True)
-        ok.setEnabled(self.launcher.currentData() is not None)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
@@ -1257,8 +1339,8 @@ class InstallPackDialog(QDialog):
         layout.addWidget(note)
         layout.addWidget(buttons)
 
-    def values(self) -> tuple[str, str]:
-        return self.name.text().strip(), self.launcher.currentData()
+    def values(self) -> str:
+        return self.name.text().strip()
 
 
 # ---------------------------------------------------------------------------------------
@@ -1321,3 +1403,97 @@ class ChangeVersionDialog(QDialog):
             return
         self.chosen_version = self.versions[row]
         self.accept()
+
+
+# ---------------------------------------------------------------------------------------
+class _Steps(QObject):
+    """Carries download progress from the worker thread to the dialog (signals cross threads safely)."""
+    moved = Signal(int, int)
+
+
+class GameDownloadDialog(QDialog):
+    """Download Game Files: Minecraft's jar, libraries and assets for a version, with progress and Cancel.
+
+    The bar starts empty and fills to 100%: files already here or copied from another launcher count too."""
+
+    def __init__(self, app: Craftd, runner: Runner, version: str, parent=None):
+        import threading
+        from PySide6.QtWidgets import QProgressBar
+        super().__init__(parent)
+        self.app, self.version = app, version
+        self.report = None
+        self.cancel = threading.Event()
+        self.setWindowTitle(f"Minecraft {version}")
+        self.setMinimumWidth(640)
+        heading = QLabel(f"Getting Minecraft {version}")
+        heading.setObjectName("DialogTitle")
+        heading.setWordWrap(True)
+        self.status = _muted("Starting…")
+        self.bar = QProgressBar()
+        self.bar.setObjectName("DownloadBar")
+        self.bar.setRange(0, 1000)
+        self.bar.setValue(0)  # starts empty
+        self.bar.setTextVisible(True)
+        self.bar.setFormat("%p%")
+        self.bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.steps = _Steps(self)
+        self.steps.moved.connect(self._step)
+        note = _muted("From Mojang's official servers. Files your other launchers already have are copied "
+                      "instead of downloaded, and every file is checked.")
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addWidget(heading)
+        layout.addWidget(self.status)
+        layout.addWidget(self.bar)
+        layout.addWidget(note)
+        layout.addWidget(self.buttons)
+        cancel, emit = self.cancel, self.steps.moved.emit
+        runner.run(lambda p: app.games.download(version, progress=p, cancel=cancel, step=emit),
+                   on_done=self._done, on_error=self._failed, progress=self._progress)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._fit()
+
+    def _fit(self) -> None:
+        """Tall enough for every wrapped line (Qt sizes wrapped text as if it were one line)."""
+        lay = self.layout()
+        lay.activate()
+        need = lay.totalHeightForWidth(self.width()) if lay.hasHeightForWidth() else lay.totalSizeHint().height()
+        need = max(need, lay.totalMinimumSize().height())
+        if self.height() < need:
+            self.setMinimumHeight(need)
+            self.resize(self.width(), need)
+
+    def _progress(self, text: str) -> None:
+        if self.cancel.is_set():
+            return
+        self.status.setText(text)
+        self._fit()
+
+    def _step(self, done: int, total: int) -> None:
+        if not self.cancel.is_set():
+            self.bar.setRange(0, max(total, 1))
+            self.bar.setValue(max(self.bar.value(), done))  # never goes backwards
+
+    def _done(self, report) -> None:
+        if self.cancel.is_set():
+            return
+        self.report = report
+        self.bar.setValue(self.bar.maximum())
+        self.status.setText(report.summary())
+        self._fit()
+        self.buttons.clear()
+        ok = self.buttons.addButton(QDialogButtonBox.StandardButton.Ok)
+        ok.setProperty("primary", True)
+        self.buttons.accepted.connect(self.accept)
+
+    def _failed(self, message: str) -> None:
+        if self.cancel.is_set():
+            return
+        self.status.setText(f"Couldn't finish: {message}\nRun it again to pick up where it stopped.")
+
+    def reject(self) -> None:
+        self.cancel.set()
+        super().reject()

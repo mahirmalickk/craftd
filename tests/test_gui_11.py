@@ -54,29 +54,30 @@ def test_sidebar_has_one_import_button(qapp, app):
     assert not any(t.startswith("Import from ") for t in texts)  # no "Import from Prism…" / "MultiMC…" anymore
 
 
-def test_legacy_instance_banner_and_move(qapp, app, fake, mmc, boxes):
+def test_move_a_craftd_instance_to_multimc(qapp, app, fake, mmc, boxes, monkeypatch):
+    """1.3.1: Craftd instances are first-class (no warning banner); Move to MultiMC… is still on the menu."""
     old = app.manager.create("Fabric 26.3", "26.3", "fabric")
     fake.place(fake.v["sodium263"], old.mods_dir)
     win = MainWindow(app)
     settle(qapp, win)
-    assert not win.legacy.isHidden() and win.legacy_btn.text() == "Move to MultiMC"
-    assert "Craftd-only instance" in win.subtitle.fullText()
+    assert not hasattr(win, "legacy") and win.launch_btn.isEnabled()
     menu = [a.text() for a in win.instance_menu(win.current()).actions() if a.text()]
     assert "Move to MultiMC…" in menu and "Unlink from Craftd" not in menu
-    win.legacy_btn.click()
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    win.move_to_launcher("multimc")
     settle(qapp, win)
     new = win.current()
-    assert new.launcher == "multimc" and new.name == "Fabric 26.3" and win.legacy.isHidden()
+    assert new.launcher == "multimc" and new.name == "Fabric 26.3"
     assert [p.name for p in new.mods_dir.iterdir()] == ["sodium-0.7.2+26.3.jar"]
 
 
 def test_rename_copy_delete_from_menu(qapp, app, mmc, boxes, monkeypatch):
-    inst = app.new_instance("multimc", "Fabric 26.3", "26.3", "fabric")
+    inst = app.new_instance("Fabric 26.3", "26.3", "fabric")
     win = MainWindow(app)
     win.refresh_instances(select_id=inst.id)
     monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Survival", True))
     win.rename_instance()
-    assert win.current().name == "Survival" and "name=Survival" in (inst.root / "instance.cfg").read_text()
+    assert win.current().name == "Survival"
     monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Survival (Copy)", True))
     win.copy_instance()
     settle(qapp, win)
@@ -198,7 +199,7 @@ def test_share_dialog_and_import_mrpack(qapp, app, fake, setup_262, mmc, boxes, 
     win.import_from()
     settle(qapp, win)
     inst = win.current()
-    assert inst.name == "Survival 26.2" and inst.launcher == "multimc"
+    assert inst.name == "Survival 26.2" and inst.kind == "craftd"  # Craftd's own instance
     assert len(list(inst.mods_dir.iterdir())) == 5 and (inst.game_dir / "options.txt").read_text() == "fov:90"
 
 
@@ -221,7 +222,7 @@ def test_browse_and_install_modpack(qapp, app, fake, setup_262, mmc, boxes, tmp_
     dlg.name.setText("Cozy")
     dlg.install()
     settle(qapp, win)
-    assert dlg.installed and dlg.installed.name == "Cozy" and dlg.installed.launcher == "multimc"
+    assert dlg.installed and dlg.installed.name == "Cozy" and dlg.installed.kind == "craftd"
     assert len(list(dlg.installed.mods_dir.iterdir())) == 5
 
 

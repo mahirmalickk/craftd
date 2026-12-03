@@ -122,10 +122,9 @@ def test_share_then_install_roundtrip(app, fake, setup_262, tmp_path, order):
     assert "overrides/config/sodium-options.json" in names and "overrides/saves/survival/level.dat" in names
     assert "overrides/servers.dat" not in names and not any("logs" in n for n in names)  # servers off by default
 
-    parent = tmp_path / "prism"
-    parent.mkdir()
-    inst = mrpack.install(app.manager, app.client, dest, "prism", parent, name="From a friend")
+    inst = mrpack.install(app.manager, app.client, dest, name="From a friend")
     assert inst.name == "From a friend" and inst.loader_text == "Fabric 0.17.2" and inst.game_version == "26.2"
+    assert inst.kind == "craftd"
     mods = sorted(p.name for p in inst.mods_dir.iterdir())
     assert mods == ["fabric-api-0.120+26.2.jar", "my-private-mod-1.0.jar", "sodium-0.7.0+26.2.jar",
                     "yacl-3.7+26.2.jar"]
@@ -177,11 +176,9 @@ def test_failed_install_leaves_nothing_behind(app, fake, tmp_path):
     p = tmp_path / "broken.mrpack"
     p.write_bytes(_pack(index))
     assert mrpack.read_index(p).skipped_server_only == 1
-    parent = tmp_path / "prism"
-    parent.mkdir()
     with pytest.raises(KeyError):  # the fake has no such file
-        mrpack.install(app.manager, app.client, p, "prism", parent)
-    assert list(parent.iterdir()) == [] and app.manager.list() == []
+        mrpack.install(app.manager, app.client, p)
+    assert app.manager.list() == [] and list(app.manager.instances_dir.iterdir()) == []
 
 
 def test_log_file(app, tmp_path):

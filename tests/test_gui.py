@@ -101,23 +101,23 @@ def test_new_instance_dialog_suggests_source(qapp, app, setup_262):
 
 
 def test_new_instance_jumps_to_carry_over(qapp, app, setup_262, boxes, monkeypatch, tmp_path):
-    """1.1: the new instance is made inside MultiMC/Prism (so it can be launched), then Carry Over opens."""
+    """1.3.1: the new instance is Craftd's own (no launcher needed), then Carry Over opens."""
     from craftd.loaders import LoaderVersion
-    monkeypatch.setattr(NewInstanceDialog, "exec", lambda self: (self.version.setCurrentText("26.3"), 1)[1])
+
+    def pick(self):
+        self.version.setCurrentText("26.3")
+        self.loader.setCurrentIndex(self.loader.findData("fabric"))
+        return 1
+    monkeypatch.setattr(NewInstanceDialog, "exec", pick)
     monkeypatch.setattr(app, "loader_versions", lambda *a, **k: [LoaderVersion("0.17.2", recommended=True)])
     win = MainWindow(app)
     settle(qapp, win)
-    win.new_instance()  # no launcher found: nothing is created
+    win.new_instance()  # no Prism or MultiMC anywhere: still made
     settle(qapp, win)
-    assert win.current().name == "Survival 26.2"
-    mmc = tmp_path / "MultiMC" / "instances"
-    mmc.mkdir(parents=True)
-    app.settings.multimc_folder = str(mmc)
-    win.new_instance()
-    settle(qapp, win)
-    assert win.current().name == "Fabric 26.3" and win.current().launcher == "multimc"
-    assert win.current().mods_dir == mmc / "Fabric 26.3" / ".minecraft" / "mods"
-    assert "Linked MultiMC instance" in win.subtitle.fullText() and win.legacy.isHidden()
+    inst = win.current()
+    assert (inst.name, inst.kind, inst.loader_version) == ("Fabric 26.3", "craftd", "0.17.2")
+    assert inst.mods_dir == app.home / "instances" / "fabric-26.3" / "minecraft" / "mods"
+    assert win.launch_btn.isEnabled()  # Craftd launches it itself
     assert win.tabs.currentWidget() is win.carry_tab
     assert win.carry_tab.table.rowCount() == 5
 
@@ -268,3 +268,21 @@ def test_changing_source_redetects(qapp, app, fake, setup_262, boxes):
     found_in = {tab.table.item(r, 2).text() for r in range(tab.table.rowCount())}
     assert found_in == {"Creative 26.1"}
     assert "CREATIVE 26.1" in tab.extras_title.text()
+
+
+def test_long_instance_name_doesnt_squeeze_the_sidebar(qapp, app):
+    """A long name used to make the title force the window wider, shrinking the instance list."""
+    short = app.manager.create("Short", "26.2", "fabric")
+    long = app.manager.create("1.1.0 test for world carry over shared test with an even longer name", "26.2", "fabric")
+    app.manager.create("1.1.0 test for world carry over", "26.2", "fabric")  # shows up in Carry Over's From list
+    win = MainWindow(app)
+    win.resize(1100, 700)
+    win.show()
+    win.refresh_instances(select_id=short.id)
+    settle(qapp, win)
+    sidebar = win.list.width()
+    win.refresh_instances(select_id=long.id)
+    settle(qapp, win)
+    assert win.list.width() == sidebar
+    assert win.title.fullText() == long.name and win.title.text().endswith("…")
+    assert win.title.toolTip() == long.name

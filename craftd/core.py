@@ -7,6 +7,9 @@ import shutil
 from pathlib import Path
 
 from .installer import Installer
+from .packs import PackInstaller
+from .java import JavaRuntimes
+from .launch import Launcher
 from .instances import InstanceManager
 from .modrinth import ModrinthClient, ModrinthError
 from .mods import HashCache, ModScanner
@@ -17,13 +20,14 @@ from .versions import VersionOrder
 
 
 class Craftd:
-    def __init__(self, home: Path | None = None, client=None, auth=None):
+    def __init__(self, home: Path | None = None, client=None, auth=None, games=None):
         self.home = home or data_dir()
         self.client = client or ModrinthClient()
         self.manager = InstanceManager(self.home)
         self.cache = HashCache(self.home / "cache" / "modrinth.json")
         self.scanner = ModScanner(self.client, self.cache)
         self.installer = Installer(self.client, self.scanner, self.cache)
+        self.packs = PackInstaller(self.client)  # resource packs and shaders
         self.order = VersionOrder()
         self.carry = CarryOver(self.manager, self.scanner, self.installer, self.order)
         self.game_versions: list[dict] = []
@@ -34,6 +38,12 @@ class Craftd:
         from .auth import MicrosoftAuth
         self.accounts = AccountStore(self.home)
         self.auth = auth or MicrosoftAuth()
+        from .gamefiles import GameFiles
+        self.games = games or GameFiles(self.home / "game")
+        self.java = JavaRuntimes(self.home / "java", self.games)  # Mojang's Java runtimes
+        self.launcher = Launcher(self)
+        from .folders import FolderStore
+        self.folders = FolderStore(self.home)
         self.apply_settings()
 
     def apply_settings(self, settings: Settings | None = None) -> None:
@@ -43,10 +53,12 @@ class Craftd:
         s = self.settings
         self.installer.stable_first = s.stable_first
         self.installer.auto_dependencies = s.auto_dependencies
+        self.packs.stable_first = s.stable_first
         if hasattr(self.client, "configure_network"):
             self.client.configure_network(s.proxy, s.proxy_host, s.proxy_port, s.timeout)
-        if hasattr(self, "auth") and hasattr(self.auth, "configure_network"):
-            self.auth.configure_network(s.proxy, s.proxy_host, s.proxy_port, s.timeout)
+        for part in (getattr(self, "auth", None), getattr(self, "games", None)):
+            if hasattr(part, "configure_network"):
+                part.configure_network(s.proxy, s.proxy_host, s.proxy_port, s.timeout)
 
     def skin_file(self, account) -> Path:
         """Where an account's skin PNG is cached (named after the skin, so a new skin is a new file)."""
@@ -82,24 +94,31 @@ class Craftd:
             raise ValueError(f"There's no {loader} build for Minecraft {game_version} yet")
         return pick.version
 
-    def new_instance(self, launcher: str, name: str, game_version: str, loader: str):
-        """+ New Instance: create it inside Prism or MultiMC (Craftd can't launch games until v2)."""
-        from .launchers import LAUNCHERS, instances_dir
-        parent = instances_dir(self.settings, launcher)
-        if not parent:
-            raise ValueError(f"Craftd doesn't know where {LAUNCHERS.get(launcher, launcher)}'s instances are. "
-                             "Set the folder in Settings → General.")
-        version = self.default_loader_version(loader, game_version, launcher)
-        return self.manager.create_in_launcher(launcher, parent, name, game_version, loader, version)
+    def new_instance(self, name: str, game_version: str, loader: str):
+        """+ New Instance: a Craftd instance (in Craftd's data folder, launched by Craftd). It isn't added to
+        Prism or MultiMC; right-click → Move to Prism/MultiMC… does that if wanted.
+
+        The loader build is the one Prism would pick. Offline, Fabric and Quilt instances are still made:
+        Launch picks the newest stable build the first time."""
+        version = None
+        if loader != "vanilla":
+            try:
+                version = self.default_loader_version(loader, game_version)
+            except ValueError:
+                if loader not in ("fabric", "quilt"):
+                    raise
+        return self.manager.create(name, game_version, loader, version)
 
     def move_to_launcher(self, inst, launcher: str):
-        """Move a Craftd-only instance (from before 1.1) into Prism or MultiMC."""
+        """Move a Craftd instance into Prism or MultiMC (it stays in Craftd, linked)."""
         from .launchers import LAUNCHERS, instances_dir
         parent = instances_dir(self.settings, launcher)
         if not parent:
             raise ValueError(f"Craftd doesn't know where {LAUNCHERS.get(launcher, launcher)}'s instances are.")
         version = inst.loader_version or self.default_loader_version(inst.loader, inst.game_version, launcher)
-        return self.manager.move_to_launcher(inst, launcher, parent, version)
+        new = self.manager.move_to_launcher(inst, launcher, parent, version)
+        self.folders.rekey_instance(inst.id, new.id)  # keep its folder and custom icon
+        return new
 
     # ---- storage ---------------------------------------------------------------------------------
     CACHE_ITEMS = {"modrinth.json": "Mod lookups (which jar is which Modrinth mod)",

@@ -2,6 +2,122 @@
 
 All notable changes to Craftd. Newest first.
 
+## [1.3.1] - 2026-12-03 · Fabric and Quilt, and Craftd as its own launcher
+
+### Added
+- **▶ Launch for Fabric and Quilt instances**, your mods included (Iris + Sodium shaders too). Craftd gets the
+  loader from Fabric's and Quilt's own servers, the same ones Prism uses, checks every file, and keeps it for
+  offline launches. Linked Prism/MultiMC instances launch with the loader build they already use
+- **"Found N instances in Prism…"**: when another launcher has instances that aren't in Craftd yet, a note at the
+  top offers **Import from…** (they stay linked, so both launchers can use them). **Not Now** hides it until new
+  ones appear
+
+### Changed
+- **Craftd is its own launcher.** **+ New Instance** and modpacks (Browse Modpacks and .mrpack files) make Craftd
+  instances, kept in Craftd's data folder. There's no more "Create in", and Prism or MultiMC don't need to be
+  installed. Right-click → **Move to Prism/MultiMC…** still puts one there if you want
+- **+ New Instance starts on Vanilla.** NeoForge and Forge are hidden until Craftd can launch them (1.3.2);
+  Browse Modpacks lists Fabric and Quilt packs for now
+- Craftd instances no longer show the "can't be launched yet" banner
+- **Add from Modrinth at Large text:** the list and the details panel split evenly, the details scroll when the
+  window is short, the buttons fit their text, and "View on Modrinth ↗" is now "Modrinth ↗"
+
+## [1.3.0] - 2026-12-01 · Launching Minecraft (v2, step 3)
+
+### Added
+- **▶ Launch**: Craftd starts Minecraft itself, with your Microsoft account. Select a vanilla instance and press
+  Launch, double-click its tile, or right-click → Launch. Fabric/Quilt (1.3.1) and NeoForge/Forge (1.3.2) come
+  next; their Launch button says so for now
+- **Java from Mojang**: the right Java for each Minecraft version (8, 17, 21 or 25), the same ones the official
+  launcher uses, downloaded the first time it's needed, checked file by file, and kept up to date. Works offline
+  once downloaded
+- The **Launch window**: one bar from 0 to 100% while Craftd refreshes your sign-in, checks the game files, gets
+  Java and starts the game, then it closes by itself. Not signed in? It offers **Sign In…**
+- While the game runs, the button becomes **⏹ Stop**. Craftd can be closed and the game keeps going
+- If Minecraft closes with an error, Craftd shows the end of the game log with **Open Crash Help** and **Open Game
+  Log**. Game logs are kept in Craftd's data folder under `logs`, without your access token
+- **Settings → Java**: Automatic (recommended) or your own Java, the Javas Craftd has downloaded, and extra Java
+  arguments
+- **Settings → Memory**: how much memory Minecraft may use (4 GB by default), with how much your computer has
+
+## [1.2.6] - 2026-12-01
+
+### Fixed
+- **Add from Modrinth:** the list no longer changes size when you click **+ Add**. The empty details panel was
+  narrower than a filled one (so the first mod you picked squeezed the list), and the queue text at the bottom
+  wrapped onto more lines as it grew, making the bar taller. The panel now keeps one width, and the queue bar is
+  always two lines: what's queued, then a hint. Hover it for the full list
+
+## [1.2.5] - 2026-12-01
+
+### Fixed
+- **Add from Modrinth:** clicking **+ Add** on a mod sometimes did nothing the first time. Picking a mod that was
+  already queued made the details panel wider (its button says "Remove from queue"), which squeezed the list and
+  moved the + Add button out from under the mouse. The panel now keeps the same width
+
+## [1.2.4] - 2026-11-30 · Movable sidebar, resource packs and shaders
+
+### Added
+- **Movable sidebar**: click, hold and drag the smooth stone block next to the Craftd logo to the other side of the
+  window. The side it can go to lights up green; let go there and the sidebar moves (Esc cancels). Craftd remembers
+  the side, and **Settings → Appearance → Sidebar** (Left / Right) does the same
+- **Add from Modrinth has tabs: Mods | Resource Packs | Shaders.** Each tab has its own categories (Realistic,
+  Potato PC… for shaders; Vanilla-like, 16x, 32x… for resource packs) and its own queue. Resource packs go in the
+  instance's `resourcepacks` folder and shaders in `shaderpacks`
+- **Shaders need Iris**: when an instance doesn't have it, the Shaders tab offers **Also Install Iris + Sodium**
+  (Oculus on Forge). Iris always comes with Sodium, since it doesn't start without it
+- **Packs & Shaders tab**: the resource packs and shaders in an instance, with Add from Modrinth, Add File… (or drag
+  .zip files onto the list), Open Folder and Remove. It says when shaders are missing Iris, with a button to add it.
+  Vanilla instances can add resource packs here too
+
+### Changed
+- **New default icons**, drawn by Mahir: a grass block for instances and a folder that lines up with them
+- The Download Game Files bar **starts empty and fills to 100%**, with a percentage. Files that are already there or
+  copied from Prism/MultiMC move it too, not just downloads, so it never sits on a bouncing "busy" bar
+- Tile names only break between words: a word too long for its tile ends in "…" (hover for the full name) instead
+  of breaking mid-word ("Skybloc" / "k")
+- The sidebar keeps its width when you make the window bigger; the rest of the window grows instead
+
+## [1.2.3] - 2026-11-25
+
+### Changed
+- The default icons are now PNG files you can redraw: `craftd/assets/icons/instance.png` (grass block) and
+  `folder.png`, both 16×16. Edit them and restart Craftd to see your versions (any size up to 64×64 stays sharp)
+
+## [1.2.2] - 2026-11-25 · Icon grid and folders
+
+### Added
+- **Instances are icons now**, like Prism and MultiMC: the sidebar shows tiles (icon + name) three to a row. Long
+  names end in "…"; hover a tile for its full name, version and launcher
+- **Folders**: right-click an empty spot → **New Folder…**, or right-click an instance → **Move to Folder**. You can
+  also drag an instance onto a folder. Click a folder to open it, and **←** to go back. Folders are Craftd's own:
+  they don't move any files or change Prism's groups. Deleting a folder puts its instances back
+- **Custom icons**: right-click an instance or a folder → **Change Icon…** and pick any picture. Small pixel art
+  (64 px or less) stays sharp, so you can draw your own. **Reset Icon** goes back to the default
+- Linked instances show their **Prism/MultiMC icon** when it's a custom picture; everything else gets Craftd's pixel
+  grass block (and a pixel folder for folders)
+
+### Changed
+- The Download Game Files bar now fills up as files arrive
+
+## [1.2.1] - 2026-11-25 · Game files (v2, step 2)
+
+### Added
+- **Download Game Files** (right-click an instance): gets everything Minecraft needs for that instance's version, from
+  Mojang's official servers: the game jar, libraries (including LWJGL for your system) and assets (sounds,
+  languages, textures). This is what the Launch button will use
+- Every file is checked against Mojang's SHA-1, and only what's missing is downloaded. Versions share libraries and
+  assets, so each file is downloaded once. A damaged file is noticed and fetched again
+- Files Prism or the official launcher already have on this PC are **copied instead of downloaded** (and checked)
+- Works offline for versions already downloaded; Cancel stops right away, and running it again picks up where it
+  stopped
+- **Settings → Storage → Minecraft game files** shows which versions are downloaded and how much space they use
+
+### Fixed
+- Clicking an instance with a long name squeezed the instance list in the sidebar. The name at the top now shortens
+  with "…" (hover it to see the whole name), and Carry Over's "Also bring from …" heading wraps instead of widening
+  the window
+
 ## [1.2.0] - 2026-11-25 · Accounts (v2, step 1)
 
 ### Added

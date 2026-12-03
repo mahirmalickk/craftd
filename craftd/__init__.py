@@ -1,3 +1,3 @@
 """Craftd — a personal Minecraft launcher focused on carrying mods between instances."""
 
-__version__ = "1.2.0"
+__version__ = "1.3.1"

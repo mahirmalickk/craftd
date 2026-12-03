@@ -1,4 +1,4 @@
-"""The Mods tab and the Carry Over tab shown for the selected instance."""
+"""The Mods, Packs & Shaders, Carry Over and Crash Help tabs shown for the selected instance."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
 from ..core import Craftd
 from ..instances import Instance
 from ..mods import LocalMod
+from .. import packs as packlib
+from ..extras import human_size
 from ..sync import STATUS_LABELS, Candidate, Status
 from .browser import BrowseModsDialog
 from . import theme
@@ -111,6 +113,7 @@ class _JarDrop(QObject):
 # =======================================================================================
 class ModsTab(QWidget):
     mods_changed = Signal()
+    packs_changed = Signal()  # resource packs or shaders added from the Add from Modrinth window
 
     def __init__(self, app: Craftd, runner: Runner):
         super().__init__()
@@ -274,6 +277,8 @@ class ModsTab(QWidget):
         if dialog.changed:
             self.reload()
             self.mods_changed.emit()
+        if dialog.packs_changed:
+            self.packs_changed.emit()
 
     # ---- Add File / drag and drop ---------------------------------------------------------------
     def _add_file(self) -> None:
@@ -436,6 +441,252 @@ class ModsTab(QWidget):
 
 
 # =======================================================================================
+class _PackSection(QWidget):
+    """One list in the Packs & Shaders tab: the resource packs, or the shaders."""
+
+    def __init__(self, tab: "PacksTab", kind: packlib.PackKind, title: str):
+        super().__init__()
+        self.tab, self.kind = tab, kind
+        self.items: list[packlib.InstalledPack] = []
+        self.heading = QLabel(title.upper())
+        self.heading.setObjectName("SectionLabel")
+        self.count = QLabel()
+        self.count.setObjectName("Muted")
+        self.add_btn = QPushButton("Add from Modrinth…")
+        self.add_btn.setProperty("primary", True)
+        self.add_btn.clicked.connect(lambda: tab.browse(kind.key))
+        self.file_btn = QPushButton("Add File…")
+        self.file_btn.setToolTip(f"Add {kind.plural} (.zip) from your computer. You can also drag them onto the list.")
+        self.file_btn.clicked.connect(self._add_file)
+        self.folder_btn = QPushButton("Open Folder")
+        self.folder_btn.setToolTip(f"Open this instance's {kind.folder} folder")
+        self.folder_btn.clicked.connect(self._open_folder)
+        self.remove_btn = QPushButton("Remove")
+        self.remove_btn.clicked.connect(self._remove)
+        self.table = _table(["Name", "Size", "Kind"], stretch_cols=(0,))
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._menu)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        self.table.viewport().setAcceptDrops(True)
+        self.table.viewport().installEventFilter(self)
+        head = QHBoxLayout()
+        head.addWidget(self.heading)
+        head.addStretch(1)
+        head.addWidget(self.count)
+        self.extra = QVBoxLayout()  # the Iris line goes here for shaders
+        self.extra.setContentsMargins(0, 0, 0, 0)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        layout.addLayout(head)
+        layout.addWidget(flow_row(self.add_btn, self.file_btn, self.folder_btn, self.remove_btn))
+        layout.addLayout(self.extra)
+        layout.addWidget(self.table, 1)
+        self._selection_changed()
+
+    def fill(self, items: list[packlib.InstalledPack]) -> None:
+        self.items = items
+        self.table.setRowCount(len(items))
+        for row, p in enumerate(items):
+            self.table.setItem(row, 0, _text_item(p.name, tooltip=str(p.path), bold=True))
+            self.table.setItem(row, 1, _text_item(human_size(p.size), "muted"))
+            self.table.setItem(row, 2, _text_item("Folder" if p.is_folder else "Zip", "faint"))
+        n = len(items)
+        self.count.setText(f"{n} {self.kind.noun if n == 1 else self.kind.plural}")
+        self._selection_changed()
+
+    def set_enabled(self, on: bool) -> None:
+        for b in (self.add_btn, self.file_btn, self.folder_btn):
+            b.setEnabled(on)
+        self._selection_changed()
+
+    def selected(self) -> list[packlib.InstalledPack]:
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        return [self.items[r] for r in rows if r < len(self.items)]
+
+    def _selection_changed(self) -> None:
+        self.remove_btn.setEnabled(bool(self.selected()))
+
+    def _open_folder(self) -> None:
+        if self.tab.inst:
+            folder = packlib.pack_dir(self.tab.inst, self.kind)
+            folder.mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def _add_file(self) -> None:
+        if not self.tab.inst:
+            return
+        from pathlib import Path
+        paths, _ = QFileDialog.getOpenFileNames(self, f"Add {self.kind.plural} to {self.tab.inst.name}",
+                                                str(Path.home() / "Downloads"), "Packs (*.zip)")
+        if paths:
+            self.add_files(paths)
+
+    def add_files(self, paths) -> None:
+        inst = self.tab.inst
+        if not inst:
+            return
+        try:
+            added, skipped = packlib.add_files(inst, self.kind, paths)
+        except OSError as exc:
+            QMessageBox.warning(self, "Craftd", f"Couldn't add the files: {exc}")
+            return
+        if skipped:
+            QMessageBox.information(self, "Craftd", ("Added: " + ", ".join(added) + "\n\n" if added else "")
+                                    + "Skipped: " + "; ".join(skipped))
+        if added:
+            self.tab.runner.status(f"Added {len(added)} {self.kind.noun if len(added) == 1 else self.kind.plural} "
+                                   f"to {inst.name}")
+        self.tab.reload()
+
+    def _remove(self) -> None:
+        packs = self.selected()
+        if not packs or not self.tab.inst:
+            return
+        names = "\n".join(f"• {p.name}" for p in packs)
+        if QMessageBox.question(self, f"Remove {self.kind.plural}",
+                                f"Delete these from {self.tab.inst.name}?\n\n{names}") != QMessageBox.StandardButton.Yes:
+            return
+        for p in packs:
+            try:
+                packlib.remove(p)
+            except OSError as exc:
+                QMessageBox.warning(self, "Craftd", f"Couldn't delete {p.path.name}: {exc}")
+        self.tab.reload()
+
+    def _menu(self, pos) -> None:
+        packs = self.selected()
+        if not packs:
+            return
+        menu = QMenu(self)
+        if len(packs) == 1:
+            menu.addAction("Show in Folder", lambda: show_in_folder(packs[0].path))
+        menu.addAction("Remove…", self._remove)
+        menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    # drag .zip files onto the list
+    @staticmethod
+    def _zips(event) -> list[str]:
+        urls = event.mimeData().urls() if event.mimeData().hasUrls() else []
+        return [u.toLocalFile() for u in urls if u.isLocalFile() and u.toLocalFile().lower().endswith(".zip")]
+
+    def eventFilter(self, obj, event) -> bool:
+        kind = event.type()
+        if kind in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
+            if self.tab.inst and self._zips(event):
+                event.acceptProposedAction()
+                return True
+        elif kind == QEvent.Type.Drop:
+            zips = self._zips(event)
+            if zips:
+                event.acceptProposedAction()
+                self.add_files(zips)
+                return True
+        return False
+
+
+class PacksTab(QWidget):
+    """Resource packs and shaders in the selected instance: add (Modrinth or a file), open the folder, remove."""
+
+    mods_changed = Signal()  # Iris + Sodium were added
+
+    def __init__(self, app: Craftd, runner: Runner):
+        super().__init__()
+        self.app, self.runner = app, runner
+        self.inst: Instance | None = None
+        self.resourcepacks = _PackSection(self, packlib.RESOURCE_PACKS, "Resource packs")
+        self.shaders = _PackSection(self, packlib.SHADERS, "Shaders")
+        # Iris / Oculus status under the Shaders heading
+        self.iris = QFrame()
+        self.iris.setObjectName("WarnBanner")
+        self.iris_label = QLabel()
+        self.iris_label.setWordWrap(True)
+        self.iris_btn = QPushButton()
+        self.iris_btn.setProperty("primary", True)
+        self.iris_btn.clicked.connect(self.install_shader_mod)
+        il = QHBoxLayout(self.iris)
+        il.setContentsMargins(10, 6, 10, 6)
+        il.addWidget(self.iris_label, 1)
+        il.addWidget(self.iris_btn)
+        self.iris.hide()
+        self.shaders.extra.addWidget(self.iris)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setSpacing(14)
+        layout.addWidget(self.resourcepacks, 1)
+        layout.addWidget(self.shaders, 1)
+
+    def set_instance(self, inst: Instance | None) -> None:
+        self.inst = inst
+        self.iris.hide()
+        for section in (self.resourcepacks, self.shaders):
+            section.fill([])
+            section.set_enabled(bool(inst))
+        if inst:
+            self.reload()
+
+    def reload(self) -> None:
+        inst = self.inst
+        if not inst:
+            return
+        self.resourcepacks.fill(packlib.installed(inst, packlib.RESOURCE_PACKS))
+        self.shaders.fill(packlib.installed(inst, packlib.SHADERS))
+        if inst.loader == "vanilla":
+            self._show_iris(False)
+            return
+        self.runner.run(lambda p: packlib.has_shader_mod(self.app.scanner.scan(inst)),
+                        on_done=lambda has: self._show_iris(has, inst), progress=lambda _: None)
+
+    def _show_iris(self, has: bool, inst: Instance | None = None) -> None:
+        inst = inst or self.inst
+        if not self.inst or not inst or inst.id != self.inst.id:
+            return
+        if has:
+            self.iris.hide()
+            return
+        if inst.loader == "vanilla":
+            self.iris_label.setText("Shaders need a mod loader: vanilla Minecraft can't load them.")
+            self.iris_btn.hide()
+        else:
+            self.iris_label.setText(f"Shaders need {'Oculus' if inst.loader == 'forge' else 'Iris'}, "
+                                    f"and this instance doesn't have it yet.")
+            self.iris_btn.setText(f"Add {packlib.shader_mod_name(inst)}")
+            self.iris_btn.setEnabled(True)
+            self.iris_btn.show()
+        self.iris.show()
+
+    def install_shader_mod(self) -> None:
+        inst = self.inst
+        if not inst:
+            return
+        self.iris_btn.setEnabled(False)
+
+        def done(report):
+            if report.failed or report.missing_deps:
+                QMessageBox.warning(self, "Craftd", report.summary())
+            elif report.installed:
+                self.runner.status("Installed " + ", ".join(report.installed))
+            self.mods_changed.emit()
+            self.reload()
+
+        def failed(msg):
+            self.iris_btn.setEnabled(True)
+            QMessageBox.warning(self, "Craftd", msg)
+
+        self.runner.run(lambda p: packlib.PackInstaller.install_shader_mod(self.app.installer, inst, p),
+                        on_done=done, on_error=failed)
+
+    def browse(self, kind: str) -> None:
+        if not self.inst:
+            return
+        dialog = BrowseModsDialog(self.app, self.runner, self.inst, self, kind=kind)
+        dialog.exec()
+        if dialog.changed:
+            self.mods_changed.emit()
+        self.reload()
+
+
+# =======================================================================================
 class CarryOverTab(QWidget):
     """The feature Craftd exists for: bring the mods you already use to this instance."""
 
@@ -511,6 +762,8 @@ class CarryOverTab(QWidget):
         self.pack_choice: set = set()
         self.packs_there: set = set()
         self.extras_title = QLabel("ALSO BRING")
+        self.extras_title.setWordWrap(True)  # it names the other instance, which can be long
+        self.extras_title.setMinimumWidth(1)
         self.extras_title.setObjectName("SectionLabel")
         self.x_packs = QCheckBox("Packs")
         self.x_packs.setToolTip("Resource packs and shader packs. Packs the new instance already has are left alone.")

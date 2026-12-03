@@ -235,6 +235,10 @@ QMenu::separator {{ height: 1px; background: {p['border']}; margin: 5px 8px; }}
             color: {p['muted']}; }}
 #QueueBar {{ background: {p['sidebar']}; border: 1px solid {p['border']}; border-radius: 10px; }}
 #QueueBar QLabel {{ background: transparent; }}
+QProgressBar {{ background: {p['input']}; border: 1px solid {p['border']}; border-radius: 6px; min-height: 26px;
+               color: {p['text']}; text-align: center; }}
+QProgressBar::chunk {{ background: {p['accent']}; border-radius: 5px; }}
+QTabBar#KindTabs::tab {{ padding: 6px 14px; }}
 QListWidget#SettingsNav {{ background: {p['sidebar']}; border: 1px solid {p['border']}; border-radius: 10px;
                          padding: 6px; }}
 QListWidget#SettingsNav::item {{ padding: 8px 10px; border-radius: 7px; color: {p['muted']}; }}
@@ -256,6 +260,7 @@ QListWidget#PackResults::item:hover {{ background: {p['hover']}; }}
 QListWidget#PackResults::item:selected {{ background: {p['selected']}; color: {p['text']}; }}
 #SignInCode {{ color: {p['accent']}; font-size: {px('title')}; padding: 10px; letter-spacing: 3px;
                background: {p['surface']}; border: 1px solid {p['border']}; border-radius: 10px; }}
+#BackButton {{ padding: 0px 8px; min-width: 0px; }}
 #AccountButton {{ text-align: left; padding: 6px 8px; }}
 #OptionRow {{ background: {p['surface']}; border: 1px solid {p['border']}; border-radius: 8px; }}
 #OptionRow[selected="true"] {{ background: {p['selected']}; border-color: {p['accent']}; }}
@@ -267,8 +272,8 @@ QListWidget#PackResults::item:selected {{ background: {p['selected']}; color: {p
             font-size: {px('small')}; }}
 #FolderBox {{ background: {p['surface']}; border: 1px solid {p['border']}; border-radius: 8px; }}
 #FolderBox QLabel {{ background: transparent; }}
-#LegacyBanner {{ background: {p['warning_bg']}; border: 1px solid {p['unavailable']}; border-radius: 8px; }}
-#LegacyBanner QLabel {{ background: transparent; }}
+#ImportNotice {{ background: {p['banner']}; border-bottom: 1px solid {p['border']}; }}
+#ImportNotice QLabel {{ background: transparent; }}
 """
     if pixel:  # Regular only, no letter-spacing: the pixel font stays plain and crisp
         css = re.sub(r"font-weight: \d+;", "font-weight: 400;", css)

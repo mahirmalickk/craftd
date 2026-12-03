@@ -116,18 +116,21 @@ def test_move_craftd_instance_to_launcher(app, fake, tmp_path):
     assert not old.root.exists() and [i.id for i in app.manager.list()] == [new.id]
 
 
-def test_core_new_instance_uses_launcher_and_default_loader(app, tmp_path, monkeypatch):
+def test_core_new_instance_is_craftds_own_with_the_default_loader(app, tmp_path, monkeypatch):
     from craftd.loaders import LoaderVersion
     monkeypatch.setattr(app, "loader_versions", lambda loader, mc, launcher="prism": [
         LoaderVersion("0.18.0", stable=False, released="2026-11-02"),
         LoaderVersion("0.17.2", recommended=True, released="2026-10-01")])
-    with pytest.raises(ValueError, match="Settings"):
-        app.new_instance("multimc", "X", "26.3", "fabric")  # MultiMC's folder isn't set
-    folder = tmp_path / "mmc"
-    folder.mkdir()
-    app.settings.multimc_folder = str(folder)
-    inst = app.new_instance("multimc", "Fabric 26.3", "26.3", "fabric")
-    assert inst.loader_version == "0.17.2" and inst.launcher == "multimc"
+    inst = app.new_instance("Fabric 26.3", "26.3", "fabric")  # no Prism or MultiMC needed
+    assert inst.loader_version == "0.17.2" and inst.kind == "craftd" and inst.launcher == ""
+    assert app.new_instance("Vanilla 26.3", "26.3", "vanilla").loader_version is None
+
+    def offline(*a, **k):
+        raise ConnectionError("offline")
+    monkeypatch.setattr(app, "loader_versions", offline)
+    assert app.new_instance("Offline", "26.3", "fabric").loader_version is None  # picked at launch instead
+    with pytest.raises(ValueError):
+        app.new_instance("Neo", "26.3", "neoforge")  # needs the exact build
 
 
 def test_add_files(app, tmp_path):

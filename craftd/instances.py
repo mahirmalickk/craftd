@@ -6,8 +6,9 @@ Craftd instance layout (inside the Craftd data folder):
 
 Prism and MultiMC instances are linked in place (they stay in the launcher's folder). Craftd only
 changes their files when you ask it to (carrying over, Edit Instance, Rename, Delete), and unlinking one
-from Craftd never deletes it. Since 1.1, + New Instance creates instances inside Prism or MultiMC;
-Craftd-only instances from older versions still work and can be moved there.
+from Craftd never deletes it. Since 1.3.1 Craftd is its own launcher: + New Instance and modpacks make
+Craftd instances, and right-click → Move to Prism/MultiMC… puts one there if wanted (1.1–1.3.0 made new
+instances inside Prism or MultiMC).
 """
 
 from __future__ import annotations
@@ -197,16 +198,24 @@ class InstanceManager:
         return candidate
 
     # ---- Craftd instances ------------------------------------------------------
-    def create(self, name: str, game_version: str, loader: str) -> Instance:
+    def create(self, name: str, game_version: str, loader: str, loader_version: str | None = None) -> Instance:
+        """A Craftd instance: lives in Craftd's data folder under instances/, launched by Craftd."""
         if loader not in LOADERS:
             raise ValueError(f"Unknown loader: {loader}")
         inst_id = self._unique_id(slugify(name))
         root = self.instances_dir / inst_id
         inst = Instance(id=inst_id, name=name.strip() or inst_id, game_version=game_version,
-                        loader=loader, root=root, game_dir=root / "minecraft")
+                        loader=loader, root=root, game_dir=root / "minecraft",
+                        loader_version=None if loader == "vanilla" else loader_version)
         inst.mods_dir.mkdir(parents=True, exist_ok=True)
         (root / INSTANCE_FILE).write_text(json.dumps(inst.to_json(), indent=2), encoding="utf-8")
         return inst
+
+    def set_loader_version(self, inst: Instance, loader_version: str) -> None:
+        """Remember which loader build a Craftd instance uses (for ones made before Craftd kept track)."""
+        if inst.kind == "craftd":
+            inst.loader_version = loader_version
+            (inst.root / INSTANCE_FILE).write_text(json.dumps(inst.to_json(), indent=2), encoding="utf-8")
 
     def remove(self, inst: Instance) -> None:
         """Delete a Craftd instance, or unlink a Prism one (its files are left alone)."""
@@ -340,7 +349,7 @@ class InstanceManager:
         return self.link_prism(root, launcher)
 
     def move_to_launcher(self, inst: Instance, launcher: str, parent: Path, loader_version: str | None) -> Instance:
-        """Turn a Craftd-only instance (made before 1.1) into a Prism/MultiMC one: same name, version and
+        """Turn a Craftd instance into a Prism/MultiMC one (linked back into Craftd): same name, version and
         loader, with everything in its game folder moved over and its waitlist kept."""
         if inst.kind == "prism":
             raise ValueError(f"{inst.name} is already in {inst.launcher_label}")

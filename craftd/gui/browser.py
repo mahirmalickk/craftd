@@ -1,7 +1,8 @@
-"""Add mods from Modrinth: a store-style browser.
+"""Add from Modrinth: a store-style browser with tabs for Mods, Resource Packs and Shaders.
 
 Cards with icons, category chips, sorting, "hide installed", a details panel with a
-version picker, and an install queue at the bottom.
+version picker, and an install queue at the bottom. Resource packs go in the instance's
+resourcepacks folder, shaders in shaderpacks; the Shaders tab offers Iris + Sodium when missing.
 """
 
 from __future__ import annotations
@@ -17,14 +18,15 @@ from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainte
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSizePolicy, QSplitter, QStyle,
-    QStyledItemDelegate, QTextBrowser, QVBoxLayout, QWidget,
+    QScrollArea, QStyledItemDelegate, QTabBar, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from ..core import Craftd
 from ..instances import Instance, compatible_loaders
 from ..modrinth import USER_AGENT
+from .. import packs as packlib
 from . import theme
-from .widgets import ElidedLabel, FlowLayout
+from .widgets import ElidedLabel, FlowLayout, flow_row
 from .workers import Runner
 
 SORTS = [("Relevance", "relevance"), ("Most downloaded", "downloads"), ("Most followed", "follows"),
@@ -33,6 +35,22 @@ CATEGORIES = [("All", None), ("Optimization", "optimization"), ("Utility", "util
               ("Decoration", "decoration"), ("Adventure", "adventure"), ("Technology", "technology"),
               ("Magic", "magic"), ("Storage", "storage"), ("World generation", "worldgen"),
               ("Libraries", "library")]
+RESOURCE_PACK_CATEGORIES = [("All", None), ("Vanilla-like", "vanilla-like"), ("Realistic", "realistic"),
+                            ("Simplistic", "simplistic"), ("Themed", "themed"), ("Tweaks", "tweaks"),
+                            ("Utility", "utility"), ("Combat", "combat"), ("Decoration", "decoration"),
+                            ("16x", "16x"), ("32x", "32x"), ("64x", "64x")]
+SHADER_CATEGORIES = [("All", None), ("Realistic", "realistic"), ("Semi-realistic", "semi-realistic"),
+                     ("Vanilla-like", "vanilla-like"), ("Fantasy", "fantasy"), ("Cartoon", "cartoon"),
+                     ("Potato PC", "potato"), ("Low", "low"), ("Medium", "medium"), ("High", "high")]
+# tab order, and what each tab calls its things
+KINDS = ["mod", "resourcepack", "shader"]
+KIND_TEXT = {  # key: (tab, singular, plural)
+    "mod": ("Mods", "mod", "mods"),
+    "resourcepack": ("Resource Packs", "resource pack", "resource packs"),
+    "shader": ("Shaders", "shader", "shaders"),
+}
+KIND_CATEGORIES = {"mod": CATEGORIES, "resourcepack": RESOURCE_PACK_CATEGORIES, "shader": SHADER_CATEGORIES}
+LOADER_TAGS = {"fabric", "quilt", "forge", "neoforge", "iris", "optifine", "canvas", "vanilla", "minecraft"}
 HIT_ROLE = Qt.ItemDataRole.UserRole + 10
 
 
@@ -67,7 +85,9 @@ def relative_time(iso: str | None) -> str:
 
 
 def category_label(slug: str) -> str:
-    return dict((s, label) for label, s in CATEGORIES if s).get(slug, slug.replace("-", " ").title())
+    labels = {s: label for cats in KIND_CATEGORIES.values() for label, s in cats if s}
+    labels.update(potato="Potato PC", low="Low-end PCs", medium="Mid-range PCs", high="High-end PCs")
+    return labels.get(slug, slug.replace("-", " ").capitalize())
 
 
 def clean_markdown(body: str) -> str:
@@ -189,9 +209,16 @@ class ModCardDelegate(QStyledItemDelegate):
         h = QFontMetrics(title).height() + QFontMetrics(small).height() + QFontMetrics(caption).height() + 30
         return QSize(option.rect.width(), max(h, self.ICON + 26))
 
-    def button_rect(self, rect: QRect) -> QRect:
-        return QRect(rect.right() - 14 - self.BTN.width(), rect.center().y() - self.BTN.height() // 2,
-                     self.BTN.width(), self.BTN.height())
+    def button_size(self, font) -> QSize:
+        """Wide enough for "✓ Added" in the current font (Large text too), never smaller than BTN."""
+        fm = QFontMetrics(self._fonts(font)[3])
+        return QSize(max(self.BTN.width(), fm.horizontalAdvance("✓ Added") + 28),
+                     max(self.BTN.height(), fm.height() + 12))
+
+    def button_rect(self, rect: QRect, font=None) -> QRect:
+        size = self.button_size(font) if font is not None else self.BTN
+        return QRect(rect.right() - 14 - size.width(), rect.center().y() - size.height() // 2,
+                     size.width(), size.height())
 
     def paint(self, painter: QPainter, option, index):
         hit = index.data(HIT_ROLE) or {}
@@ -219,7 +246,7 @@ class ModCardDelegate(QStyledItemDelegate):
         else:
             draw_placeholder(painter, icon, hit.get("title", "?"), title_f)
 
-        btn = self.button_rect(r)
+        btn = self.button_rect(r, option.font)
         x = icon.right() + 14
         width = btn.left() - 14 - x
         tm, sm, cm = QFontMetrics(title_f), QFontMetrics(small_f), QFontMetrics(caption_f)
@@ -243,8 +270,7 @@ class ModCardDelegate(QStyledItemDelegate):
         painter.drawText(QRect(x, y, width, sm.height()), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                          sm.elidedText(hit.get("description", ""), Qt.TextElideMode.ElideRight, width))
         y += sm.height() + 4
-        cats = [category_label(c) for c in (hit.get("display_categories") or [])
-                if c not in ("fabric", "quilt", "forge", "neoforge")][:2]
+        cats = [category_label(c) for c in (hit.get("display_categories") or []) if c not in LOADER_TAGS][:2]
         meta = " · ".join(filter(None, [f"↓ {short_number(hit.get('downloads'))}", ", ".join(cats),
                                          f"updated {relative_time(hit.get('date_modified'))}"
                                          if hit.get("date_modified") else ""]))
@@ -269,7 +295,7 @@ class ModCardDelegate(QStyledItemDelegate):
 
     def editorEvent(self, event, model, option, index):
         if event.type() == QEvent.Type.MouseButtonRelease and \
-                self.button_rect(option.rect).contains(event.position().toPoint()):
+                self.button_rect(option.rect, option.font).contains(event.position().toPoint()):
             pid = (index.data(HIT_ROLE) or {}).get("project_id")
             if pid and self.browser.state_of(pid) != "installed":
                 self.toggled.emit(pid)
@@ -296,9 +322,8 @@ class DetailPanel(QFrame):
 
         self.icon = QLabel()
         self.icon.setFixedSize(56, 56)
-        self.title = QLabel()
+        self.title = ElidedLabel(mode=Qt.TextElideMode.ElideRight)  # one line: long names end in "…"
         self.title.setObjectName("DetailTitle")
-        self.title.setWordWrap(True)
         self.author = QLabel()
         self.author.setObjectName("Muted")
         head_text = QVBoxLayout()
@@ -323,11 +348,12 @@ class DetailPanel(QFrame):
         self.add_btn = QPushButton("Add to queue")
         self.add_btn.setProperty("primary", True)
         self.add_btn.clicked.connect(self._toggle)
-        self.link_btn = QPushButton("View on Modrinth ↗")
+        self._steady_add_width()
+        self.link_btn = QPushButton("Modrinth ↗")
+        self.link_btn.setToolTip("View it on modrinth.com")
         self.link_btn.clicked.connect(self._open_link)
-        buttons = QHBoxLayout()
-        buttons.addWidget(self.add_btn, 1)
-        buttons.addWidget(self.link_btn)
+        # wraps onto two lines when the panel is narrow (Large text), instead of pushing the list aside
+        buttons = flow_row(self.add_btn, self.link_btn)
 
         self.gallery = QLabel()
         self.gallery.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -352,7 +378,7 @@ class DetailPanel(QFrame):
         layout.addSpacing(4)
         layout.addWidget(version_label)
         layout.addWidget(self.version)
-        layout.addLayout(buttons)
+        layout.addWidget(buttons)
         layout.addSpacing(4)
         layout.addWidget(about_label)
         layout.addWidget(self.gallery)
@@ -361,25 +387,42 @@ class DetailPanel(QFrame):
         self.empty = QLabel("Select a mod to see its details,\npick a version, and add it to the queue.")
         self.empty.setObjectName("Muted")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setWordWrap(True)  # one long line made the panel (and the list's squeeze) huge at Large text
 
+        # Scrolls when the window is too short for everything (Large text), instead of squashing the title
+        self.scroll = QScrollArea()
+        self.scroll.setObjectName("DetailScroll")
+        self.scroll.setWidget(self.content)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.body.setMinimumHeight(40)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.empty, 1)
-        outer.addWidget(self.content, 1)
-        self.content.hide()
+        outer.addWidget(self.scroll, 1)
+        self.scroll.hide()
         browser.icons.loaded.connect(self._image_loaded)
+        self._steady_width()
+
+    def reset(self, message: str) -> None:
+        """Back to the empty state (switching tabs)."""
+        self._token += 1
+        self.hit = None
+        self.empty.setText(message)
+        self.scroll.hide()
+        self.empty.show()
 
     def show_hit(self, hit: dict) -> None:
         self.hit = hit
         self._token += 1
         token, pid = self._token, hit["project_id"]
         self.empty.hide()
-        self.content.show()
+        self.scroll.show()
         self.title.setText(hit.get("title", ""))
         self.author.setText(f"by {hit.get('author', '')}")
         self.summary.setText(hit.get("description", ""))
-        cats = ", ".join(category_label(c) for c in (hit.get("display_categories") or [])
-                         if c not in ("fabric", "quilt", "forge", "neoforge"))
+        cats = ", ".join(category_label(c) for c in (hit.get("display_categories") or []) if c not in LOADER_TAGS)
         self.stats.setText(" · ".join(filter(None, [
             f"↓ {short_number(hit.get('downloads'))} downloads", f"♥ {short_number(hit.get('follows'))}", cats])))
         self._set_icon()
@@ -395,9 +438,14 @@ class DetailPanel(QFrame):
         b = self.browser
         inst = b.inst
 
+        kind = b.kind
+
         def load(progress):
             project = b.app.client.project(pid) or {}
-            versions = b.app.client.project_versions(pid, compatible_loaders(inst.loader), [inst.game_version])
+            if kind == "mod":
+                versions = b.app.client.project_versions(pid, compatible_loaders(inst.loader), [inst.game_version])
+            else:
+                versions = b.app.packs.versions(inst, packlib.KINDS[kind], pid)
             return project, versions
 
         b.runner.run(load, on_done=lambda res: self._loaded(token, *res),
@@ -425,7 +473,7 @@ class DetailPanel(QFrame):
                 label += "  (recommended)"
             self.version.addItem(label, v)
         if not versions:
-            self.version.addItem(f"No builds for {self.browser.inst.summary}", None)
+            self.version.addItem(f"No builds for {self.browser.target_text}", None)
         chosen = self.browser.queue.get(self.hit["project_id"]) if self.hit else None
         target = chosen or recommended
         if target:
@@ -471,6 +519,28 @@ class DetailPanel(QFrame):
         if url == self.gallery_url:
             self._show_gallery()
 
+    ADD_LABELS = ("Add to queue", "Remove from queue", "Already installed")
+
+    def _steady_add_width(self) -> None:
+        """Keep the button as wide as its longest label. Otherwise picking a queued mod ("Remove from queue")
+        widens this panel and squeezes the list, so the + Add button you were about to click moves away."""
+        fm = self.add_btn.fontMetrics()
+        widest = max(fm.horizontalAdvance(t) for t in self.ADD_LABELS)
+        extra = self.add_btn.sizeHint().width() - fm.horizontalAdvance(self.add_btn.text())
+        self.add_btn.setMinimumWidth(widest + max(extra, 0))
+
+    def _steady_width(self) -> None:
+        """One minimum width whether the panel is empty or showing a mod, so the splitter never has to
+        shift: an empty panel needed less room, so the first mod you picked squeezed the list."""
+        self.setMinimumWidth(max(self.content.minimumSizeHint().width(), self.empty.minimumSizeHint().width())
+                             + self.scroll.verticalScrollBar().sizeHint().width())
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._steady_add_width()
+            self._steady_width()
+
     def refresh_state(self) -> None:
         if not self.hit:
             return
@@ -493,48 +563,66 @@ class DetailPanel(QFrame):
 
     def _open_link(self) -> None:
         if self.hit:
-            QDesktopServices.openUrl(QUrl(f"https://modrinth.com/mod/{self.hit.get('slug') or self.hit['project_id']}"))
+            QDesktopServices.openUrl(QUrl(f"https://modrinth.com/{self.browser.kind}/"
+                                          f"{self.hit.get('slug') or self.hit['project_id']}"))
 
 
 # ---- the dialog ---------------------------------------------------------------------------------
 class BrowseModsDialog(QDialog):
+    """Add from Modrinth, with a tab each for Mods, Resource Packs and Shaders. Each tab keeps its own queue."""
+
     PAGE_SIZE = 30
 
-    def __init__(self, app: Craftd, runner: Runner, inst: Instance, parent=None):
+    def __init__(self, app: Craftd, runner: Runner, inst: Instance, parent=None, kind: str = "mod"):
         super().__init__(parent)
         self.app, self.runner, self.inst = app, runner, inst
-        self.setWindowTitle(f"Add mods to {inst.name}")
+        if inst.loader == "vanilla" and kind == "mod":
+            kind = "resourcepack"  # vanilla can't load mods
+        self.kind = kind
         self.resize(1080, 700)
         self.setMinimumSize(820, 520)
-        self.queue: dict[str, dict | None] = {}  # project_id -> chosen version (None = recommended)
+        self.queues: dict[str, dict[str, dict | None]] = {k: {} for k in KINDS}  # project_id -> version (None = best)
+        self.installed: dict[str, set[str]] = {k: set() for k in KINDS}
         self.titles: dict[str, str] = {}
-        self.installed_ids: set[str] = set()
         self.hits: list[dict] = []
         self.total = 0
         self.offset = 0
         self.loading = False
-        self.changed = False
+        self.changed = False          # mods changed (the Mods tab reloads)
+        self.packs_changed = False    # resource packs or shaders changed (the Packs tab reloads)
+        self.has_shader_mod: bool | None = None  # Iris/Oculus in the instance; None until scanned
+        self.notice_dismissed = False
         self._token = 0
         self.icons = IconLoader(app.home / "cache" / "icons", getattr(app.client, "session", None))
         self.icons.loaded.connect(lambda _url: self.list.viewport().update())
 
+        # tabs: Mods | Resource Packs | Shaders
+        self.kind_tabs = QTabBar()
+        self.kind_tabs.setObjectName("KindTabs")
+        self.kind_tabs.setDocumentMode(True)
+        self.kind_tabs.setExpanding(False)
+        for k in KINDS:
+            self.kind_tabs.addTab(KIND_TEXT[k][0])
+        if inst.loader == "vanilla":
+            self.kind_tabs.setTabEnabled(0, False)
+            self.kind_tabs.setTabToolTip(0, "Vanilla Minecraft can't load mods.")
+        self.kind_tabs.setCurrentIndex(KINDS.index(kind))
+
         # header
-        title = QLabel("Add mods")
-        title.setObjectName("DialogTitle")
-        badge = QLabel(f"{inst.game_version} · {inst.loader_label}")
-        badge.setObjectName("LoaderBadge")
-        badge.setToolTip(f"Only mods with a build for Minecraft {inst.game_version} on {inst.loader_label} are shown.")
+        self.title_label = QLabel()
+        self.title_label.setObjectName("DialogTitle")
+        self.badge = QLabel()
+        self.badge.setObjectName("LoaderBadge")
         target = ElidedLabel(f"to {inst.name}", Qt.TextElideMode.ElideRight)
         target.setObjectName("Muted")
         header = QHBoxLayout()
-        header.addWidget(title)
+        header.addWidget(self.title_label)
         header.addSpacing(6)
-        header.addWidget(badge)
+        header.addWidget(self.badge)
         header.addWidget(target, 1)
 
         # toolbar
         self.search = QLineEdit()
-        self.search.setPlaceholderText(f"Search mods for {inst.game_version} {inst.loader_label}")
         self.search.setClearButtonEnabled(True)
         self.sort = QComboBox()
         for label, key in SORTS:
@@ -548,20 +636,28 @@ class BrowseModsDialog(QDialog):
         toolbar.addSpacing(6)
         toolbar.addWidget(self.hide_installed)
 
-        # category chips
-        chips = QWidget()
-        flow = FlowLayout(chips)
+        # Shaders need Iris (or Oculus on Forge): offer it when the instance doesn't have it
+        self.notice = QFrame()
+        self.notice.setObjectName("QueueBar")
+        self.notice_label = QLabel()
+        self.notice_label.setWordWrap(True)
+        self.notice_btn = QPushButton()
+        self.notice_btn.setProperty("primary", True)
+        self.notice_btn.clicked.connect(self.install_shader_mod)
+        self.notice_later = QPushButton("Not Now")
+        self.notice_later.clicked.connect(self._dismiss_notice)
+        nl = QHBoxLayout(self.notice)
+        nl.setContentsMargins(14, 10, 14, 10)
+        nl.addWidget(self.notice_label, 1)
+        nl.addWidget(self.notice_btn)
+        nl.addWidget(self.notice_later)
+        self.notice.hide()
+
+        # category chips (rebuilt for each tab)
+        self.chips = QWidget()
+        self.chip_flow = FlowLayout(self.chips)
         self.chip_group = QButtonGroup(self)
         self.chip_group.setExclusive(True)
-        for i, (label, slug) in enumerate(CATEGORIES):
-            chip = QPushButton(label)
-            chip.setObjectName("Chip")
-            chip.setCheckable(True)
-            chip.setCursor(Qt.CursorShape.PointingHandCursor)
-            chip.setProperty("slug", slug)
-            chip.setChecked(i == 0)
-            self.chip_group.addButton(chip)
-            flow.addWidget(chip)
 
         # results + details
         self.list = QListWidget()
@@ -575,6 +671,7 @@ class BrowseModsDialog(QDialog):
         self.status = QLabel("")
         self.status.setObjectName("Muted")
         self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status.setWordWrap(True)
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
@@ -586,13 +683,20 @@ class BrowseModsDialog(QDialog):
         split.addWidget(self.detail)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
-        split.setSizes([640, 420])
+        split.setSizes([560, 500])  # room for both detail buttons on one line at Default text
         split.setChildrenCollapsible(False)
 
         # queue bar
-        self.queue_label = QLabel()
-        self.queue_label.setObjectName("Muted")
-        self.queue_label.setWordWrap(True)
+        # Two one-line labels instead of one that wraps: the bar stays the same height whatever is queued,
+        # so the list above doesn't grow and shrink with every + Add
+        self.queue_label = ElidedLabel(mode=Qt.TextElideMode.ElideRight)
+        self.queue_label.setObjectName("QueueText")
+        self.queue_hint = ElidedLabel(mode=Qt.TextElideMode.ElideRight)
+        self.queue_hint.setObjectName("Muted")
+        queue_text = QVBoxLayout()
+        queue_text.setSpacing(2)
+        queue_text.addWidget(self.queue_label)
+        queue_text.addWidget(self.queue_hint)
         self.clear_btn = QPushButton("Clear")
         self.clear_btn.clicked.connect(self.clear_queue)
         self.install_btn = QPushButton("Install")
@@ -604,17 +708,19 @@ class BrowseModsDialog(QDialog):
         bar.setObjectName("QueueBar")
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(14, 10, 14, 10)
-        bl.addWidget(self.queue_label, 1)
+        bl.addLayout(queue_text, 1)
         bl.addWidget(self.clear_btn)
         bl.addWidget(self.install_btn)
         bl.addWidget(done)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 12)
+        layout.setContentsMargins(16, 10, 16, 12)
         layout.setSpacing(10)
+        layout.addWidget(self.kind_tabs)
         layout.addLayout(header)
         layout.addLayout(toolbar)
-        layout.addWidget(chips)
+        layout.addWidget(self.notice)
+        layout.addWidget(self.chips)
         layout.addWidget(split, 1)
         layout.addWidget(bar)
 
@@ -628,10 +734,85 @@ class BrowseModsDialog(QDialog):
         self.list.currentItemChanged.connect(self._selected)
         self.list.verticalScrollBar().valueChanged.connect(self._scrolled)
         self.delegate.toggled.connect(lambda pid: self.toggle_queue(pid))
+        self.kind_tabs.currentChanged.connect(self._kind_changed)
+
+        self._load_installed("mod")  # also tells the Shaders tab whether Iris is there
+        for k in ("resourcepack", "shader"):
+            self._load_installed(k)
+        self._apply_kind()
+        self.new_search()
+
+    # ---- what the current tab is about ------------------------------------------------------------
+    @property
+    def queue(self) -> dict[str, dict | None]:
+        return self.queues[self.kind]
+
+    @property
+    def installed_ids(self) -> set[str]:
+        return self.installed[self.kind]
+
+    @property
+    def noun(self) -> str:
+        return KIND_TEXT[self.kind][1]
+
+    @property
+    def plural(self) -> str:
+        return KIND_TEXT[self.kind][2]
+
+    @property
+    def target_text(self) -> str:
+        """What results are filtered for: mods by loader too, resource packs only by Minecraft version."""
+        if self.kind == "mod":
+            return self.inst.summary
+        return f"Minecraft {self.inst.game_version}"
+
+    def _count(self, n: int) -> str:
+        return f"{n} {self.noun if n == 1 else self.plural}"
+
+    def _apply_kind(self) -> None:
+        inst, kind = self.inst, self.kind
+        self.setWindowTitle(f"Add {self.plural} to {inst.name}")
+        self.title_label.setText(f"Add {self.plural}")
+        if kind == "resourcepack":
+            self.badge.setText(inst.game_version)
+            self.badge.setToolTip(f"Only resource packs made for Minecraft {inst.game_version} are shown.")
+        else:
+            self.badge.setText(f"{inst.game_version} · {inst.loader_label}")
+            self.badge.setToolTip(f"Only mods with a build for Minecraft {inst.game_version} on {inst.loader_label} "
+                                  f"are shown." if kind == "mod" else
+                                  f"Only shaders made for Minecraft {inst.game_version} are shown.")
+        self.search.setPlaceholderText(f"Search {self.plural} for {inst.game_version}"
+                                       + (f" {inst.loader_label}" if kind == "mod" else ""))
+        # chips for this tab
+        for b in self.chip_group.buttons():
+            self.chip_group.removeButton(b)
+            self.chip_flow.removeWidget(b)
+            b.hide()
+            b.setParent(None)  # gone right away (deleteLater alone can leave it on screen for a moment)
+            b.deleteLater()
+        for i, (label, slug) in enumerate(KIND_CATEGORIES[kind]):
+            chip = QPushButton(label)
+            chip.setObjectName("Chip")
+            chip.setCheckable(True)
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.setProperty("slug", slug)
+            chip.setChecked(i == 0)
+            self.chip_group.addButton(chip)
+            self.chip_flow.addWidget(chip)
+        self.chips.updateGeometry()
+        self.detail.reset(f"Select a {self.noun} to see its details,\npick a version, and add it to the queue.")
+        self._update_notice()
         self._update_bar()
 
-        runner.run(lambda p: {m.project_id for m in app.scanner.scan(inst) if m.project_id},
-                   on_done=self._set_installed, progress=lambda _: None)
+    def _kind_changed(self, index: int) -> None:
+        self.kind = KINDS[index]
+        self.search.blockSignals(True)
+        self.search.clear()
+        self.search.blockSignals(False)
+        self.sort.blockSignals(True)
+        self.sort.setCurrentIndex(1)
+        self.sort.blockSignals(False)
+        self._apply_kind()
         self.new_search()
 
     # ---- state ----------------------------------------------------------------------------
@@ -640,9 +821,77 @@ class BrowseModsDialog(QDialog):
             return "installed"
         return "queued" if pid in self.queue else "add"
 
-    def _set_installed(self, ids: set[str]) -> None:
-        self.installed_ids = ids
-        self._refilter()
+    def _load_installed(self, kind: str) -> None:
+        inst = self.inst
+
+        def work(progress):
+            if kind == "mod":
+                mods = self.app.scanner.scan(inst)
+                return {m.project_id for m in mods if m.project_id}, packlib.has_shader_mod(mods)
+            return self.app.packs.installed_ids(inst, packlib.KINDS[kind]), None
+
+        self.runner.run(work, on_done=lambda res: self._set_installed(kind, *res), progress=lambda _: None)
+
+    def _set_installed(self, kind: str, ids: set[str], shader_mod: bool | None = None) -> None:
+        self.installed[kind] = ids
+        if kind == "mod":
+            self.has_shader_mod = shader_mod
+            self._update_notice()
+        if kind == self.kind:
+            self._refilter()
+            self.detail.refresh_state()
+
+    # ---- Iris / Oculus -------------------------------------------------------------------------
+    def _update_notice(self) -> None:
+        inst = self.inst
+        show = self.kind == "shader" and not self.notice_dismissed and self.has_shader_mod is False
+        if not show:
+            self.notice.hide()
+            return
+        if inst.loader == "vanilla":
+            self.notice_label.setText("Shaders need a mod loader: vanilla Minecraft can't load them. Make a Fabric, "
+                                      "Quilt or NeoForge instance (+ New Instance) and add Iris to it.")
+            self.notice_btn.hide()
+        else:
+            name = packlib.shader_mod_name(inst)
+            why = "Oculus" if inst.loader == "forge" else "Iris"
+            extra = "" if inst.loader == "forge" else " Iris needs Sodium, so both are added."
+            self.notice_label.setText(f"Shaders need {why}, and {inst.name} doesn't have it yet. Craftd can add "
+                                      f"{name} for {inst.summary}.{extra}")
+            self.notice_btn.setText(f"Also Install {name}")
+            self.notice_btn.setEnabled(True)
+            self.notice_btn.show()
+        self.notice_later.show()
+        self.notice.show()
+
+    def _dismiss_notice(self) -> None:
+        self.notice_dismissed = True
+        self.notice.hide()
+
+    def install_shader_mod(self) -> None:
+        inst = self.inst
+        self.notice_btn.setEnabled(False)
+
+        def done(report):
+            self.changed = True
+            if report.installed:
+                self.has_shader_mod = True
+                self.notice_label.setText("✓ Installed " + ", ".join(report.installed) + ". Shaders are ready: "
+                                          "pick one in Minecraft under Options → Video Settings → Shader Packs.")
+                self.notice_btn.hide()
+                self.notice_later.setText("OK")
+            else:
+                self.notice_btn.setEnabled(True)
+            if report.failed or report.missing_deps:
+                QMessageBox.warning(self, "Craftd", report.summary())
+            self._load_installed("mod")
+
+        def failed(msg):
+            self.notice_btn.setEnabled(True)
+            QMessageBox.warning(self, "Craftd", msg)
+
+        self.runner.run(lambda progress: packlib.PackInstaller.install_shader_mod(self.app.installer, inst, progress),
+                        on_done=done, on_error=failed, progress=self.notice_label.setText)
 
     def category(self) -> str | None:
         chip = self.chip_group.checkedButton()
@@ -667,13 +916,13 @@ class BrowseModsDialog(QDialog):
         if self.loading:
             return
         self.loading = True
-        token, offset = self._token, self.offset
+        token, offset, kind = self._token, self.offset, self.kind
         query, index, category = self.search.text().strip(), self.sort.currentData(), self.category()
-        loaders = compatible_loaders(self.inst.loader)
+        loaders = compatible_loaders(self.inst.loader) if kind == "mod" else list(packlib.KINDS[kind].loaders)
 
         def work(progress):
             return self.app.client.search(query, loaders, self.inst.game_version, self.PAGE_SIZE, offset,
-                                          index=index, category=category)
+                                          index=index, category=category, project_type=kind)
 
         self.runner.run(work, on_done=lambda res: self._got_page(token, res),
                         on_error=lambda msg: self._search_failed(token, msg), progress=lambda _: None)
@@ -729,10 +978,10 @@ class BrowseModsDialog(QDialog):
         hidden = len(self.hits) - shown
         if not self.hits:
             q = self.search.text().strip()
-            self.status.setText(f"No mods match “{q}” for {self.inst.summary}." if q
-                                else f"No mods found for {self.inst.summary}.")
+            self.status.setText(f"No {self.plural} match “{q}” for {self.target_text}." if q
+                                else f"No {self.plural} found for {self.target_text}.")
         else:
-            more = f"{self.total:,} mods for {self.inst.summary}"
+            more = f"{self.total:,} {self.noun if self.total == 1 else self.plural} for {self.target_text}"
             self.status.setText(more + (f" · {hidden} installed hidden" if hidden else ""))
 
     def _scrolled(self, value: int) -> None:
@@ -766,24 +1015,30 @@ class BrowseModsDialog(QDialog):
         n = len(self.queue)
         if message:
             self.queue_label.setText(message)
+            self.queue_hint.setText(" ")
         elif n:
             names = ", ".join(self.titles.get(pid, pid) for pid in list(self.queue)[:3])
             extra = f" and {n - 3} more" if n > 3 else ""
-            self.queue_label.setText(f"{n} mod{'s' if n > 1 else ''} queued: {names}{extra}. "
-                                     "Anything they require is added automatically.")
+            self.queue_label.setText(f"{self._count(n)} queued: {names}{extra}")
+            self.queue_hint.setText(
+                "Anything they require is added automatically." if self.kind == "mod" else
+                f"{'It goes' if n == 1 else 'They go'} in this instance's {packlib.KINDS[self.kind].folder} folder.")
         else:
-            self.queue_label.setText("Click + Add on any mod to queue it.")
-        self.install_btn.setText(f"Install {n} mod{'s' if n != 1 else ''}" if n else "Install")
+            self.queue_label.setText(f"Click + Add on any {self.noun} to queue it.")
+            self.queue_hint.setText(f"Click a {self.noun} to see its details and pick a version.")
+        self.install_btn.setText(f"Install {self._count(n)}" if n else "Install")
         self.install_btn.setEnabled(bool(n))
         self.clear_btn.setVisible(bool(n))
 
     def install(self) -> None:
         if not self.queue:
             return
-        inst, queue = self.inst, dict(self.queue)
+        inst, kind, queue = self.inst, self.kind, dict(self.queue)
         installer = self.app.installer
 
         def work(progress):
+            if kind != "mod":
+                return self.app.packs.install(inst, packlib.KINDS[kind], queue, self.titles, progress)
             versions, missing = [], []
             for pid, version in queue.items():
                 if version is None:
@@ -799,14 +1054,17 @@ class BrowseModsDialog(QDialog):
 
         def done(report):
             self.install_btn.setEnabled(True)
-            self.changed = True
-            self.queue.clear()
-            self._update_bar(f"✓ Installed {len(report.installed)}: {', '.join(report.installed)}"
-                             if report.installed else None)
+            if kind == "mod":
+                self.changed = True
+            else:
+                self.packs_changed = True
+            self.queues[kind].clear()
+            if kind == self.kind:
+                self._update_bar(f"✓ Installed {len(report.installed)}: {', '.join(report.installed)}"
+                                 if report.installed else None)
             if report.failed or report.missing_deps:
                 QMessageBox.warning(self, "Craftd", report.summary())
-            self.runner.run(lambda p: {m.project_id for m in self.app.scanner.scan(inst) if m.project_id},
-                            on_done=self._set_installed, progress=lambda _: None)
+            self._load_installed(kind)
             self.detail.refresh_state()
 
         def failed(msg):
@@ -814,4 +1072,11 @@ class BrowseModsDialog(QDialog):
             QMessageBox.warning(self, "Craftd", msg)
 
         self.install_btn.setEnabled(False)
-        self.runner.run(work, on_done=done, on_error=failed, progress=self.queue_label.setText)
+        def progress(text: str) -> None:
+            self.queue_label.setText(text)
+            self.queue_hint.setText(" ")
+
+        self.runner.run(work, on_done=done, on_error=failed, progress=progress)
+
+
+BrowseDialog = BrowseModsDialog  # it browses more than mods now

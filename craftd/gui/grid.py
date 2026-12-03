@@ -1,0 +1,253 @@
+"""The sidebar's icon grid: instances and folders as tiles (icon + name), like Prism and MultiMC.
+
+The default icons are PNGs you can edit: craftd/assets/icons/instance.png (a grass block) and folder.png. They're
+16×16 pixel art, scaled up with sharp pixels; any size up to 64×64 stays crisp. If a file is missing, the same
+pictures are drawn from the pixel maps below. Custom icons that are small pixel art are scaled the same way.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPixmap
+from PySide6.QtWidgets import QAbstractItemView, QListView, QListWidget, QStyle, QStyledItemDelegate
+
+from . import theme
+
+ICONS_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
+from .widgets import BADGE_ROLE
+
+ENTRY_ROLE = Qt.ItemDataRole.UserRole + 40  # ("instance", id) or ("folder", id)
+ICON_ROLE = Qt.ItemDataRole.UserRole + 41  # QPixmap at the tile's icon size
+
+_GRASS = ("GGgGGGGgGGGGgGGG",
+          "GgGGGgGGGGgGGGgG",
+          "GGGGGGGGgGGGGGGG",
+          "gGdGGgGGGGGdGgGG",
+          "dGddGdGdGgdddGdG",
+          "ddLddddDdddddLdd",
+          "dDdddLdddDdddddD",
+          "dddddddddddLdddd",
+          "dLddDdddLdddddDd",
+          "ddddddDddddDdddd",
+          "dDdLdddddLddddLd",
+          "dddddDdddddddddd",
+          "ddLddddddDddLddd",
+          "dddddLddddddddDd",
+          "DdddddddLddDdddd",
+          "dddLdDdddddddLdd")
+_FOLDER = ("................",
+           "................",
+           ".OOOOOO.........",
+           "OYYYYYYO........",
+           "OYYYYYYOOOOOOOO.",
+           "OHHHHHHHHHHHHHHO",
+           "OYYYYYYYYYYYYYYO",
+           "OYYYYYYYYYYYYYYO",
+           "OYYYYYYYYYYYYYYO",
+           "OYYYYYYYYYYYYYYO",
+           "OYYYYYYYYYYYYYYO",
+           "OYYYYYYYYYYYYYYO",
+           "OyyyyyyyyyyyyyyO",
+           ".OOOOOOOOOOOOOO.",
+           "................",
+           "................")
+_COLORS = {"G": "#62a83f", "g": "#7cc24f", "d": "#8b5a35", "D": "#6c4428", "L": "#a8744a",
+           "O": "#8a6420", "Y": "#e7b54c", "y": "#cf9a35", "H": "#f6d27a"}
+
+
+def _pixel_art(rows: tuple[str, ...]) -> QImage:
+    img = QImage(16, 16, QImage.Format.Format_ARGB32)
+    img.fill(Qt.GlobalColor.transparent)
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            if ch in _COLORS:
+                img.setPixelColor(x, y, QColor(_COLORS[ch]))
+    return img
+
+
+def _scaled(img: QImage, size: int) -> QPixmap:
+    if img.isNull():
+        return QPixmap()
+    sharp = max(img.width(), img.height()) <= 64  # pixel art: keep the pixels square and crisp
+    mode = Qt.TransformationMode.FastTransformation if sharp else Qt.TransformationMode.SmoothTransformation
+    scaled = img.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, mode)
+    out = QPixmap(size, size)
+    out.fill(Qt.GlobalColor.transparent)
+    p = QPainter(out)
+    p.drawImage((size - scaled.width()) // 2, (size - scaled.height()) // 2, scaled)
+    p.end()
+    return out
+
+
+def _default(name: str, rows: tuple[str, ...], size: int) -> QPixmap:
+    img = QImage(str(ICONS_DIR / f"{name}.png"))
+    return _scaled(img if not img.isNull() else _pixel_art(rows), size)
+
+
+def default_instance_icon(size: int) -> QPixmap:
+    return _default("instance", _GRASS, size)
+
+
+def default_folder_icon(size: int) -> QPixmap:
+    return _default("folder", _FOLDER, size)
+
+
+def icon_from_file(path: Path | None, size: int) -> QPixmap | None:
+    if not path:
+        return None
+    img = QImage(str(path))
+    return None if img.isNull() else _scaled(img, size)
+
+
+class TileDelegate(QStyledItemDelegate):
+    """One tile: icon on top, name under it (up to 2 lines, then "…"), an "N ready" dot for the waitlist."""
+
+    PAD = 6
+
+    def _font(self, base: QFont) -> QFont:
+        f = QFont(base)
+        f.setPixelSize(max(10, int(theme.px("base") * 0.85)))
+        return f
+
+    def name_lines(self, text: str, width: int, base: QFont) -> list[str]:
+        """Up to 2 lines, broken only between words: a word too long for the tile ends in "…"
+        ("Skybl…", never "Skybloc" / "k"). The full name shows on hover."""
+        fm = QFontMetrics(self._font(base))
+        lines: list[str] = []
+        for word in text.split() or [""]:
+            if lines and fm.horizontalAdvance(lines[-1] + " " + word) <= width:
+                lines[-1] += " " + word
+            else:
+                lines.append(word)
+        if len(lines) > 2:
+            lines = [lines[0], " ".join(lines[1:])]
+        return [fm.elidedText(line, Qt.TextElideMode.ElideRight, width) for line in lines]
+
+    def sizeHint(self, option, index) -> QSize:
+        view = self.parent()
+        return view.gridSize() if view is not None else QSize(80, 90)
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = option.rect.adjusted(2, 2, -2, -2)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        if selected or hover:
+            painter.setPen(QColor(theme.color("accent")) if selected else Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.color("selected" if selected else "hover")))
+            painter.drawRoundedRect(QRectF(r), 8, 8)
+
+        pm: QPixmap = index.data(ICON_ROLE)
+        icon_size = pm.width() if pm is not None and not pm.isNull() else 0
+        top = r.top() + self.PAD
+        if icon_size:
+            painter.drawPixmap(r.left() + (r.width() - icon_size) // 2, top, pm)
+
+        count = index.data(BADGE_ROLE) or 0
+        if count:
+            font = self._font(option.font)
+            fm = QFontMetrics(font)
+            label = str(count)
+            d = max(fm.height(), fm.horizontalAdvance(label) + 8)
+            dot = QRect(r.left() + (r.width() + icon_size) // 2 - d // 2, top - 3, d, d)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.color("accent")))
+            painter.drawEllipse(dot)
+            painter.setFont(font)
+            painter.setPen(QColor(theme.color("on_accent")))
+            painter.drawText(dot, Qt.AlignmentFlag.AlignCenter, label)
+
+        font = self._font(option.font)
+        fm = QFontMetrics(font)
+        painter.setFont(font)
+        painter.setPen(QColor(theme.color("text")))
+        y = top + icon_size + 4
+        for line in self.name_lines(index.data(Qt.ItemDataRole.DisplayRole) or "", r.width() - 6, option.font):
+            painter.drawText(QRect(r.left() + 3, y, r.width() - 6, fm.height()), Qt.AlignmentFlag.AlignHCenter, line)
+            y += fm.height()
+        painter.restore()
+
+
+class InstanceGrid(QListWidget):
+    """Instances and folders as tiles that wrap to the sidebar's width (3 to a row, 2 when it's narrow).
+    Drag an instance onto a folder to put it there."""
+
+    dropped_on_folder = Signal(str, str)  # instance id, folder id
+    layout_changed = Signal()  # tile size changed: icons need redrawing at the new size
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setViewMode(QListView.ViewMode.IconMode)
+        self.setFlow(QListView.Flow.LeftToRight)
+        self.setWrapping(True)
+        self.setResizeMode(QListView.ResizeMode.Adjust)
+        self.setMovement(QListView.Movement.Static)
+        self.setUniformItemSizes(True)
+        self.setSpacing(0)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setMouseTracking(True)
+        self.setItemDelegate(TileDelegate(self))
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
+        self.setDefaultDropAction(Qt.DropAction.CopyAction)  # never let Qt remove the dragged tile
+        self.icon_size = 48
+        self._fit()
+
+    # ---- sizing ------------------------------------------------------------------------------------
+    def _fit(self) -> None:
+        # leave room for the scroll bar: Qt wraps a row early if it might need one
+        width = max(self.viewport().width() - self.verticalScrollBar().sizeHint().width() - 2, 110)
+        cols = 3 if width >= 3 * 70 else 2
+        cell = width // cols
+        icon = 48 if cell >= 84 else 40 if cell >= 70 else 32
+        fm = QFontMetrics(self.itemDelegate()._font(self.font()))
+        size = QSize(cell, TileDelegate.PAD + icon + 4 + 2 * fm.height() + 8)
+        changed = icon != self.icon_size
+        self.icon_size = icon
+        if size != self.gridSize():
+            self.setGridSize(size)
+        if changed:
+            self.layout_changed.emit()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit()
+
+    # ---- drag an instance onto a folder ------------------------------------------------------------
+    def _drop_target(self, event):
+        if event.source() is not self:
+            return None
+        target = self.itemAt(event.position().toPoint())
+        dragged = self.currentItem()
+        if not target or not dragged or target is dragged:
+            return None
+        if (target.data(ENTRY_ROLE) or ("", ""))[0] != "folder" or (dragged.data(ENTRY_ROLE) or ("", ""))[0] != "instance":
+            return None
+        return dragged.data(ENTRY_ROLE)[1], target.data(ENTRY_ROLE)[1]
+
+    def dragEnterEvent(self, event) -> None:
+        if event.source() is self:
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if self._drop_target(event):
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:
+        target = self._drop_target(event)
+        if target:
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+            self.dropped_on_folder.emit(*target)
+        else:
+            event.ignore()

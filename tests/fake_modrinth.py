@@ -129,7 +129,7 @@ class FakeModrinth:
                project_type="mod"):
         self._check("search")
         self.last_search = {"query": query, "index": index, "category": category, "offset": offset,
-                            "project_type": project_type}
+                            "project_type": project_type, "loaders": list(loaders or [])}
         hits = []
         for pid, p in self.projects_db.items():
             if category and category not in p["categories"]:

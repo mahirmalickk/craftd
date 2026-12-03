@@ -61,7 +61,7 @@ def test_sidebar_rows_carry_name_and_badge(app, setup_262):
     win.ready_counts = {setup_262.id: 2}
     win.refresh_instances()
     item = win.list.item(0)
-    assert item.data(NAME_ROLE) == "Survival 26.2" and item.data(BADGE_ROLE) == 2
+    assert item.text() == "Survival 26.2" and item.data(BADGE_ROLE) == 2
     win.resize(900, 500)
     assert not win.grab().isNull()  # delegate paints without errors
 

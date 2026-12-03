@@ -84,7 +84,7 @@ def test_add_button_click_queues_and_installs_with_dependencies(app, fake, monke
     click = dlg.delegate.button_rect(rect).center()
     QTest.mouseClick(dlg.list.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, click)
     assert dlg.state_of("modmenu") == "queued"
-    assert dlg.install_btn.text() == "Install 1 mod" and "Mod Menu" in dlg.queue_label.text()
+    assert dlg.install_btn.text() == "Install 1 mod" and "Mod Menu" in dlg.queue_label.fullText()
     QTest.mouseClick(dlg.list.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, click)
     assert dlg.state_of("modmenu") == "add"  # clicking again removes it
     dlg.toggle_queue("modmenu")
@@ -92,7 +92,7 @@ def test_add_button_click_queues_and_installs_with_dependencies(app, fake, monke
     settle(win)
     assert sorted(p.name for p in inst.mods_dir.iterdir()) == [
         "fabric-api-0.125+26.3.jar", "modmenu-16.0+26.3.jar", "sodium-0.7.2+26.3.jar"]
-    assert "Installed 2" in dlg.queue_label.text() and dlg.changed
+    assert "Installed 2" in dlg.queue_label.fullText() and dlg.changed
     assert "Mod Menu" not in titles(dlg)  # now installed, so hidden
     _ = QPoint  # keep import used
 

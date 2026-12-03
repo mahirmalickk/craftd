@@ -4,9 +4,11 @@ A personal Minecraft launcher in the spirit of Prism and MultiMC. Its main featu
 Craftd detects the mods you use in one instance and finds the matching build of each one for another
 instance, such as going from 26.2 to 26.3.
 
-**Craftd 1.1** covers instances, the mod manager, the Modrinth browser, modpacks, sharing instances with friends,
-and Carry Over (mods, packs, settings and worlds). Launching the game (Microsoft login, Java and game files) is
-planned for v2. Until then Craftd makes and manages instances inside Prism or MultiMC, and you launch them from there.
+Craftd covers instances, the mod manager, the Modrinth browser (mods, resource packs, shaders), modpacks, sharing
+instances with friends, and Carry Over (mods, packs, settings and worlds). Since **1.3.0** it launches Minecraft
+itself, and since **1.3.1** it's its own launcher: sign in with your Microsoft account and press **▶ Launch** on a
+vanilla, Fabric or Quilt instance. NeoForge and Forge come in 1.3.2. Prism and MultiMC are optional: **Import from**
+brings their instances over (linked, so both launchers can use them).
 
 ## Just want to use it? (Windows)
 
@@ -45,7 +47,7 @@ py -m venv .venv
 ```
 ✅ *Checkpoint:* ends with `Successfully installed ...`, no red `ERROR`.
 
-**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `140 passed`.
+**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `214 passed`.
 
 **5. Start Craftd:** `.venv\Scripts\python -m craftd` — afterwards just double-click `Craftd.bat`.
 If SmartScreen warns, click **More info → Run anyway**.
@@ -99,7 +101,7 @@ pip install -r requirements.txt
 ```bash
 pytest -q
 ```
-✅ *Checkpoint:* `140 passed`. The tests use a fake Modrinth and fake Microsoft/Xbox/Minecraft servers, so they don't need internet.
+✅ *Checkpoint:* `214 passed`. The tests use a fake Modrinth, Mojang and Microsoft/Xbox/Minecraft servers, so they don't need internet.
 
 **5. Start Craftd**
 ```bash
@@ -122,10 +124,9 @@ right-click it, choose **Open**, and if that doesn't work, run `chmod +x Craftd.
 
    Click **Next**, tick your 26.2 instance and click **Link Selected**. Linked instances stay where they are, and
    **Unlink from Craftd** never deletes anything.
-2. **Make the new instance.** Click **+ New Instance**, pick 26.3 and Fabric, and choose **Create in** Prism or MultiMC.
-   Craftd makes the instance *inside* that launcher (with the recommended loader version), so it shows up there ready
-   to launch. Craftd **pre-selects the best source to carry over from**: same loader, closest older Minecraft
-   version, and it has mods.
+2. **Make the new instance.** Click **+ New Instance**, pick 26.3 and Fabric (the loader starts on Vanilla). It's a
+   Craftd instance, kept in Craftd's data folder with the recommended loader version, ready to **▶ Launch**. Craftd
+   **pre-selects the best source to carry over from**: same loader, closest older Minecraft version, and it has mods.
 3. **Review.** Open the 26.3 instance's **Carry Over** tab. Detection runs as soon as the tab opens. Each mod is marked:
    | Status | Meaning | Default |
    |---|---|---|
@@ -195,11 +196,26 @@ On an instance's **Mods** tab, click **Add from Modrinth…**:
 MultiMC), **Update to …** (after **Check for Updates**), **Change Version…** (pick any build, including older ones),
 **View on Modrinth ↗**, **Show in Folder**, **Copy Name**, and **Remove…**.
 
+## Resource packs and shaders
+
+**Add from Modrinth** has three tabs: **Mods | Resource Packs | Shaders**. They work the same way (search, sort,
+category chips, a queue), and each tab keeps its own queue. Resource packs go in the instance's `resourcepacks` folder
+and shaders in `shaderpacks`. Only packs made for the instance's Minecraft version are shown.
+
+**Shaders need Iris** (on Fabric, Quilt and NeoForge; Oculus on Forge). If the instance doesn't have it, the Shaders
+tab offers **Also Install Iris + Sodium**. Iris doesn't start without Sodium, so both are added. In Minecraft, pick a
+shader under **Options → Video Settings → Shader Packs**.
+
+The **Packs & Shaders** tab lists what an instance has, with **Add from Modrinth…**, **Add File…** (or drag `.zip`
+files onto the list), **Open Folder** and **Remove**. Right-click a pack for **Show in Folder**. Unzipped pack folders
+are listed too. Vanilla instances can use resource packs; shaders need a mod loader.
+
 ## Modpacks
 
 Click **Browse Modpacks** in the sidebar to search Modrinth's modpacks (filter by loader and Minecraft version, sort
-by downloads, follows, updates). Pick a version, a name and **Create in** Prism or MultiMC, then **Install**: Craftd
-downloads the pack, every mod in it (each checked against its SHA-1), and its settings into a new instance.
+by downloads, follows, updates). Pick a version and a name, then **Install**: Craftd downloads the pack, every mod in
+it (each checked against its SHA-1), and its settings into a new Craftd instance, ready to launch. Fabric and Quilt
+packs are listed for now; NeoForge and Forge packs come with 1.3.2.
 
 ## Sharing an instance
 
@@ -210,6 +226,25 @@ default), jars that aren't on Modrinth (put in as files), and worlds (off unless
 logs and screenshots are left out. Your friend opens it with **Import from → Modpack file (.mrpack)**, or in Prism or
 the Modrinth App.
 
+## The instance grid and folders
+
+The sidebar shows your instances as icons, three to a row, like Prism and MultiMC. Hover a tile to see its full name,
+Minecraft version, loader and launcher.
+
+- **Moving the sidebar:** click, hold and drag the smooth stone block next to the Craftd logo to the other side of the
+  window. The side it can go to lights up green; let go there. Esc cancels. Craftd remembers the side, and
+  **Settings → Appearance → Sidebar** does the same.
+
+- **Folders:** right-click an empty spot → **New Folder…**, or right-click an instance → **Move to Folder**. You can
+  also drag an instance onto a folder. Click a folder to open it and **←** to go back. Folders only tidy Craftd's
+  grid: no files move, and Prism's own groups aren't touched. **Delete Folder…** puts the instances back.
+- **Icons:** right-click an instance or folder → **Change Icon…** and pick a picture (PNG, JPG, GIF, BMP, ICO or
+  WebP). Small pixel art (64 px or less) is scaled up with sharp pixels. Linked instances use their Prism/MultiMC
+  icon when it's a custom picture; the rest get a pixel grass block.
+- **Redrawing the defaults:** the grass block and folder are `craftd/assets/icons/instance.png` and `folder.png`
+  (16×16). Edit them in any pixel-art editor (Aseprite, Piskel, LibreSprite...), keep the transparent background,
+  and restart Craftd. Rebuild with `build_exe.bat` to put them in Craftd.exe.
+
 ## Editing an instance
 
 Right-click an instance in the sidebar for **Edit Instance…**, **Rename…**, **Open Folder**, **Copy Instance…**,
@@ -217,9 +252,12 @@ Right-click an instance in the sidebar for **Edit Instance…**, **Rename…**, 
 Prism/MultiMC too). Renaming keeps the folder name, like Prism and MultiMC do. Close Prism/MultiMC first when
 renaming or deleting: Craftd checks and asks.
 
-**Instances made with + New Instance before 1.1** only existed in Craftd, so they couldn't be launched. They show a
-yellow banner with **Move to Prism** / **Move to MultiMC**, which makes the same instance there and moves its mods,
-settings, worlds and waitlist into it.
+**Move to Prism… / Move to MultiMC…** (right-click a Craftd instance) makes the same instance in that launcher and
+moves its mods, settings, worlds and waitlist into it. It stays in Craftd too, linked, so you can play it from
+either.
+
+**Other launchers:** when Prism or MultiMC has instances that aren't in Craftd yet, a note at the top says so
+("Found 8 instances in Prism…") with **Import from…** and **Not Now**. Not Now hides it until new ones appear.
 
 **Edit Instance…** changes its name, Minecraft version, loader
 (Vanilla, Fabric, Quilt, NeoForge, Forge) or loader version, e.g. turn **26.3 Vanilla** into **26.3 Fabric**.
@@ -250,7 +288,45 @@ accounts as you like; **Play as This Account** picks which one Craftd uses, **Re
 If sign-in can't finish, Craftd says why: e.g. the account has no Xbox profile yet, it's a child account that needs a
 Microsoft Family group, or it doesn't own Minecraft: Java Edition.
 
-Launching the game with your account comes in the next v2 steps.
+Craftd uses this account to launch Minecraft (see Launching Minecraft below).
+
+## Game files
+
+Right-click an instance → **Download Game Files** gets what Minecraft itself needs for that version, from Mojang's
+official servers (the same ones the official launcher and Prism use):
+
+| What | From |
+|---|---|
+| Version list and each version's details | `piston-meta.mojang.com` |
+| The game jar | `piston-data.mojang.com` |
+| Libraries (LWJGL for your system, Mojang's own) | `libraries.minecraft.net` |
+| Assets (sounds, languages, textures) | `resources.download.minecraft.net` |
+
+They're kept in Craftd's data folder under `game` (**Settings → Storage → Open Game Files Folder**), shared by every
+instance. Each file is checked against Mojang's SHA-1, only missing files are downloaded, and files that Prism or the
+official launcher already have on your PC are copied instead. Downloads only ever come from Mojang's servers.
+The bar starts empty and fills to 100%: files already there or copied from another launcher count too.
+
+## Launching Minecraft
+
+Select a vanilla, Fabric or Quilt instance and press **▶ Launch** (or double-click its tile, or right-click → **▶ Launch**). The first
+time, sign in under **Settings → Accounts**. Craftd then:
+
+1. refreshes your sign-in if it's about to expire (offline, it starts with the saved one; servers may not work),
+2. checks the game files and downloads anything missing (like **Download Game Files**),
+   and for Fabric or Quilt, the loader's files from Fabric's or Quilt's own servers (`meta.fabricmc.net` and
+   `maven.fabricmc.net`, `meta.quiltmc.org` and `maven.quiltmc.org`), each checked against its SHA-1,
+3. gets the right **Java** from Mojang the first time a version needs it (Java 8, 17, 21 or 25: the same ones the
+   official launcher uses), kept in Craftd's data folder under `java`,
+4. starts Minecraft in the instance's folder, so its saves, settings and logs stay with the instance.
+
+The Launch window shows one bar from 0 to 100% and closes when the game starts. While it runs, the button says
+**⏹ Stop** (quitting from the game's menu is safer). Craftd can be closed: the game keeps going. If Minecraft closes
+with an error, Craftd says so, shows the end of the game log, and offers **Open Crash Help** and **Open Game Log**.
+Game logs are in Craftd's data folder under `logs` (your access token is never written to them).
+
+**Settings → Java** picks Automatic (recommended) or your own Java, and extra Java arguments. **Settings → Memory**
+sets the most memory Minecraft may use (4 GB by default) and shows how much your computer has.
 
 ## Settings
 
@@ -259,7 +335,9 @@ Click **⚙ Settings** at the bottom of the sidebar. Pages are listed on the lef
 | Page | What's there |
 |---|---|
 | **General** | Check the waitlist when Craftd starts · Prism's instances folder (for portable Prism or a moved folder) · MultiMC's instances folder · Open Craftd's data folder. Both folders are used by **Import from**, **+ New Instance** and modpacks |
-| **Appearance** | Match Windows (default; "Match system" on macOS), Light (styled after the block of iron) or Dark (the block of netherite) · Text size Default or Large. Previews instantly |
+| **Appearance** | Match Windows (default; "Match system" on macOS), Light (styled after the block of iron) or Dark (the block of netherite) · Text size Default or Large (both preview instantly) · Sidebar on the Left or Right |
+| **Java** | Automatic (Mojang's Java for each version, recommended) or a Java you pick · the Javas Craftd has downloaded · extra Java arguments |
+| **Memory** | Maximum and minimum memory for Minecraft (4 GB / 512 MB by default), with how much this computer has |
 | **Mods** | Stable builds first (recommended) or newest even if beta · Install required dependencies automatically · Hide installed mods in **Add from Modrinth** |
 | **Carry Over** | What the Carry Over tab ticks by default: jars not on Modrinth, packs, mod settings, options & server list |
 | **Storage** | What the cache holds and how big it is · **Clear Cache** (instances, mods, settings and waitlists are never touched) |
@@ -331,8 +409,14 @@ craftd/
   log.py          craftd.log
   auth.py         Microsoft sign-in: device code → Xbox Live → XSTS → Minecraft token and profile
   accounts.py     Saved accounts (accounts.json; tokens encrypted with Windows DPAPI)
+  gamefiles.py    Minecraft's own files from Mojang: version list, game jar, libraries, assets
+  java.py         Java runtimes from Mojang (the official launcher's), per Minecraft version
+  modloader.py    Fabric and Quilt for launching: their official profiles and Maven libraries
+  launch.py       Launching: the command line from the version JSON, natives, the running game
+  folders.py      Sidebar folders and custom icons (folders.json, icons/)
   mods.py         Mod folder scanning, jar fingerprinting, the hash cache, jar metadata
   installer.py    Install with dependencies, update, remove, enable/disable
+  packs.py        Resource packs and shaders: what's installed, installing from Modrinth, Iris/Oculus
   sync.py         Carry Over: source suggestion, detection, waitlist  ← the core feature
   compat.py       Compatibility check: reads mod metadata, version ranges, conflicts
   crash.py        Crash Help: explains crash reports and failed starts
@@ -343,7 +427,7 @@ craftd/
   fonts/          Monocraft (SIL OFL) + Craftd's pixel symbols font
   assets/         Craftd's official logo (16×16) and the icons built from it (.png, .ico)
   gui/            PySide6 window, tabs, dialogs, theme (palettes + type scale), sidebar rows, workers
-tests/            Fake Modrinth + fake sign-in servers + 140 tests (engine and GUI)
+tests/            Fake Modrinth + fake sign-in servers + 214 tests (engine and GUI)
 ```
 Craftd's data (instances list, settings, cache, waitlists) lives in `%APPDATA%\Craftd` on Windows and
 `~/Library/Application Support/Craftd` on macOS. Set `CRAFTD_HOME` to use a different folder.
@@ -354,9 +438,12 @@ point); `tools/make_icon.py` and `tools/make_pixel_extras.py` rebuild the icons 
 ## Roadmap
 **v2**
 - ✅ Microsoft account sign-in and Settings → Accounts (1.2)
-- Launching: game file and asset download, a Java runtime per version, and loader installation
-- Settings pages for Java and memory (RAM)
-- Instances as an icon grid, like Prism and MultiMC
+- ✅ Downloading Minecraft's game files: jar, libraries, assets (1.2.1)
+- ✅ Launching vanilla Minecraft: Java from Mojang, the Launch button, Java and Memory settings (1.3.0)
+- ✅ Launching Fabric and Quilt; Craftd as its own launcher (new instances and modpacks live in Craftd) (1.3.1)
+- Launching NeoForge and Forge (1.3.2)
+- ✅ Instances as an icon grid, with folders and custom icons (1.2.2)
+- ✅ Movable sidebar; resource packs and shaders from Modrinth, with Iris + Sodium (1.2.4)
 - Update notifications for new Craftd versions
 
 **Later**

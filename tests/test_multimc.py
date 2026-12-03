@@ -70,7 +70,7 @@ def test_import_from_multimc_window(app, tmp_path, monkeypatch):
     assert "Linked MultiMC instance" in win.subtitle.fullText()
     row = [i.id for i in win.instances].index(dlg.linked[0].id)
     from craftd.gui.widgets import KIND_ROLE
-    assert win.list.item(row).data(KIND_ROLE) == "MultiMC"
+    assert "MultiMC" in win.list.item(row).toolTip()
 
     # Next time, it opens straight in the saved folder
     assert ImportPrismDialog(app, win, launcher="multimc").folder == folder
@@ -88,28 +88,30 @@ def test_multimc_folder_in_settings(app):
 
 
 def test_instance_names_wrap_instead_of_being_cut(app, tmp_path):
-    """Narrow sidebar: every word of the name and details is still drawn, on more lines."""
+    """Icon tiles: the name wraps onto two lines under the icon; the full name and details are on hover."""
     from PySide6.QtGui import QFont, QFontMetrics
+    from craftd.gui.grid import TileDelegate
     from craftd.gui.main_window import MainWindow
-    from craftd.gui.widgets import InstanceDelegate, wrap_words
+    from craftd.gui.widgets import wrap_words
     qapp()
     path = multimc_instance(tmp_path / "mmc", "My Big Modded Survival World",
                             [("net.minecraft", "1.21.11"), ("net.fabricmc.fabric-loader", "0.17.2")])
     inst = app.manager.link_prism(path, "multimc")
     win = MainWindow(app)
     win.refresh_instances(select_id=inst.id)
-    row = [i.id for i in win.instances].index(inst.id)
-    index = win.list.model().index(row, 0)
-    delegate: InstanceDelegate = win.list.itemDelegate()
-    font = win.list.font()
-
-    wide = delegate.layout(index, 600, font)
-    narrow = delegate.layout(index, 190, font)
-    assert len(wide[0]) == 1 and len(wide[1]) == 1
-    assert len(narrow[0]) > 1 and len(narrow[1]) > 1 and narrow[2] > wide[2]  # taller, not cut
-    assert " ".join(narrow[0]) == "My Big Modded Survival World"
-    assert " · ".join(narrow[1]) == "1.21.11 · Fabric · MultiMC"
-    assert not any("…" in line for line in narrow[0] + narrow[1])
+    row = [e[1].id for e in win.entries].index(inst.id)
+    item = win.list.item(row)
+    assert item.text() == "My Big Modded Survival World"
+    assert "1.21.11 · Fabric" in item.toolTip() and "MultiMC" in item.toolTip()
+    delegate: TileDelegate = win.list.itemDelegate()
+    lines = delegate.name_lines(item.text(), 80, win.list.font())
+    assert len(lines) == 2 and lines[0].startswith("My")  # two lines, the rest shortened with "…"
+    assert delegate.name_lines("Short", 80, win.list.font()) == ["Short"]
+    # a word that doesn't fit ends in "…" instead of breaking mid-word ("Skybloc" / "k")
+    tight = delegate.name_lines("Skyblock", 60, win.list.font())
+    assert len(tight) == 1 and tight[0].endswith("…") and "Skyblock".startswith(tight[0][:-1])
+    two = delegate.name_lines("26.3 NeoForge", 60, win.list.font())
+    assert two[0] == "26.3" and two[1].startswith("Neo")
 
     fm = QFontMetrics(QFont())
     assert wrap_words("Supercalifragilistic", fm, 40)  # a too-long word is split, never dropped

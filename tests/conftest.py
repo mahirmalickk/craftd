@@ -25,6 +25,13 @@ def no_real_launchers(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture
+def mojang():
+    """Fake Mojang download servers: game files tests never download the real game."""
+    from fake_mojang import FakeMojang
+    return FakeMojang()
+
+
+@pytest.fixture
 def servers():
     """Fake Microsoft / Xbox Live / Minecraft sign-in servers: tests never touch the real ones."""
     from fake_auth import FakeAuthServers
@@ -49,8 +56,10 @@ def fake():
 
 
 @pytest.fixture
-def app(tmp_path, fake, servers):
-    a = Craftd(home=tmp_path / "home", client=fake, auth=MicrosoftAuth(session=servers))
+def app(tmp_path, fake, servers, mojang):
+    from craftd.gamefiles import GameFiles
+    a = Craftd(home=tmp_path / "home", client=fake, auth=MicrosoftAuth(session=servers),
+               games=GameFiles(tmp_path / "home" / "game", session=mojang, reuse_roots=[], workers=4))
     a.refresh_game_versions()
     return a
 

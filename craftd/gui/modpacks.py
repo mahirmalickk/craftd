@@ -14,11 +14,11 @@ from ..core import Craftd
 from ..instances import LOADER_LABELS
 from ..modrinth import primary_file
 from .browser import SORTS, IconLoader, short_number
-from .dialogs import _muted, fit_combo, launcher_combo
+from .dialogs import _muted, fit_combo
 from .workers import Runner
 
 HIT_ROLE = Qt.ItemDataRole.UserRole + 20
-PACK_LOADERS = ["fabric", "quilt", "neoforge", "forge"]
+PACK_LOADERS = ["fabric", "quilt"]  # what Craftd can launch; NeoForge and Forge packs come back in 1.3.2
 
 
 class ModpacksDialog(QDialog):
@@ -43,13 +43,13 @@ class ModpacksDialog(QDialog):
 
         title = QLabel("Modpacks")
         title.setObjectName("DialogTitle")
-        sub = _muted("Whole sets of mods, picked by their makers. Installing one makes a new instance in Prism "
-                     "or MultiMC, ready to launch.")
+        sub = _muted("Whole sets of mods, picked by their makers. Installing one makes a new Craftd instance, "
+                     "ready to launch.")
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search Modrinth modpacks")
         self.search.setClearButtonEnabled(True)
         self.loader = QComboBox()
-        self.loader.addItem("Any loader", None)
+        self.loader.addItem("Fabric or Quilt", None)  # NeoForge and Forge packs come in 1.3.2
         for key in PACK_LOADERS:
             self.loader.addItem(LOADER_LABELS[key], key)
         self.mc = QComboBox()
@@ -105,12 +105,10 @@ class ModpacksDialog(QDialog):
         self.version.currentIndexChanged.connect(lambda _i: self._version_changed())
         self.shown_versions: list[dict] = []
         self.name = QLineEdit()
-        self.launcher, self.launcher_note = launcher_combo(app)
         form = QFormLayout()
         form.addRow("Minecraft", self.pack_mc)
         form.addRow("Version", self.version)
         form.addRow("Name", self.name)
-        form.addRow("Create in", self.launcher)
         self.link_btn = QPushButton("View on Modrinth ↗")
         self.link_btn.clicked.connect(self._open_link)
         self.install_btn = QPushButton("Install")
@@ -123,7 +121,6 @@ class ModpacksDialog(QDialog):
         dl.addWidget(self.d_desc)
         dl.addSpacing(6)
         dl.addLayout(form)
-        dl.addWidget(self.launcher_note)
         dl.addStretch(1)
         dl.addWidget(self.progress)
         row = QHBoxLayout()
@@ -171,7 +168,7 @@ class ModpacksDialog(QDialog):
         self.more_btn.setEnabled(False)
 
         def work(_p):
-            return self.app.client.search(query, [loader] if loader else [], mc, self.PAGE_SIZE, offset,
+            return self.app.client.search(query, [loader] if loader else PACK_LOADERS, mc, self.PAGE_SIZE, offset,
                                           index=sort if (query or sort != "relevance") else "downloads",
                                           project_type="modpack")
 
@@ -264,7 +261,7 @@ class ModpacksDialog(QDialog):
             self.progress.setText("" if versions else "This modpack has no versions to install.")
             self._fill_versions()
 
-        self.runner.run(lambda p: self.app.client.project_versions(pid, [loader] if loader else None,
+        self.runner.run(lambda p: self.app.client.project_versions(pid, [loader] if loader else PACK_LOADERS,
                                                                    [mc] if mc else None),
                         on_done=done, on_error=lambda msg: self.progress.setText(f"Couldn't load versions: {msg}"),
                         progress=lambda _m: None)
@@ -292,8 +289,7 @@ class ModpacksDialog(QDialog):
         self._version_changed()
 
     def _version_changed(self) -> None:
-        self.install_btn.setEnabled(bool(self.shown_versions) and self.version.currentIndex() >= 0
-                                    and self.launcher.currentData() is not None)
+        self.install_btn.setEnabled(bool(self.shown_versions) and self.version.currentIndex() >= 0)
 
     def _open_link(self) -> None:
         hit = self.current_hit()
@@ -303,17 +299,11 @@ class ModpacksDialog(QDialog):
     # ---- installing --------------------------------------------------------------------------------
     def install(self) -> None:
         from .. import mrpack
-        from ..launchers import instances_dir
         row = self.version.currentIndex()
         if row < 0 or row >= len(self.shown_versions):
             return
-        version, launcher, name = self.shown_versions[row], self.launcher.currentData(), self.name.text().strip()
-        parent = instances_dir(self.app.settings, launcher)
-        if not parent:
-            return
+        version, name = self.shown_versions[row], self.name.text().strip()
         app = self.app
-        self.app.settings.last_launcher = launcher
-        self.app.settings.save(self.app.home)
 
         def work(progress):
             f = primary_file(version)
@@ -321,13 +311,12 @@ class ModpacksDialog(QDialog):
             if not dest.is_file():
                 progress(f"Downloading {f['filename']}…")
                 app.client.download(f["url"], dest, (f.get("hashes") or {}).get("sha1"))
-            return mrpack.install(app.manager, app.client, dest, launcher, parent, name or None, progress)
+            return mrpack.install(app.manager, app.client, dest, name or None, progress)
 
         def done(inst):
             self.installed = inst
             self.install_btn.setEnabled(True)
-            QMessageBox.information(self, "Craftd", f"Installed {inst.name} in {inst.launcher_label}. "
-                                    f"Open {inst.launcher_label} to play it.")
+            QMessageBox.information(self, "Craftd", f"Installed {inst.name}. Select it and press ▶ Launch to play.")
             self.accept()
 
         def failed(msg):
