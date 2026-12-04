@@ -38,7 +38,7 @@ def fit_combo(combo: QComboBox, chars: int = 10) -> QComboBox:
 
 
 def creatable_loaders() -> list[str]:
-    """Loaders New Instance offers: the ones Craftd can launch (NeoForge and Forge come back in 1.3.2)."""
+    """Loaders New Instance offers: the ones Craftd can launch, Vanilla first."""
     from ..launch import SUPPORTED_LOADERS
     return ["vanilla"] + [key for key in LOADERS if key in SUPPORTED_LOADERS and key != "vanilla"]
 

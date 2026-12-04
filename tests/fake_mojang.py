@@ -97,6 +97,40 @@ class FakeMojang:
         self.add_java("jre-legacy", "8u51")
         self.add_fabric("26.3", ["0.17.3", "0.17.2"], stable={"0.17.2"})
         self.add_quilt("26.3", ["0.30.0-beta.2"])
+        self.add_neoforge("26.3", "26.3.0.17", flags=["--install-client"])  # tests the other spelling
+        self.add_forge("26.3", "63.0.4", flags=["--installClient"])
+
+    def _installer(self, url: str, version_id: str, mc: str, main: str, libs: dict[str, str], flags) -> None:
+        """A NeoForge/Forge installer: install_profile.json, plus what the fake java "installs" from it."""
+        files = {f"libraries/{maven}": f"jar:{maven}" for maven in libs.values()}
+        version_json = {
+            "id": version_id, "inheritsFrom": mc, "type": "release", "mainClass": main,
+            "arguments": {"game": ["--fml.mcVersion", mc, "--launchTarget", "forgeclient"],
+                          "jvm": ["-DignoreList=client-extra,${version_name}.jar",
+                                  "-DlibraryDirectory=${library_directory}"]},
+            "libraries": [{"name": name, "downloads": {"artifact": {"path": path, "url": "", "sha1": "",
+                                                                     "size": 0}}} for name, path in libs.items()]}
+        files[f"versions/{version_id}/{version_id}.json"] = json.dumps(version_json)
+        jar = zip_of({"install_profile.json": json.dumps({"spec": 1, "version": version_id, "minecraft": mc}),
+                      "fake-install.json": json.dumps({"flags": list(flags), "files": files})})
+        self.files[url] = jar
+        self.files[url + ".sha1"] = (sha1(jar) + "\n").encode()
+
+    def add_neoforge(self, mc: str, build: str, flags=("--installClient",)) -> None:
+        self._installer(
+            f"https://maven.neoforged.net/releases/net/neoforged/neoforge/{build}/neoforge-{build}-installer.jar",
+            f"neoforge-{build}", mc, "net.neoforged.fml.startup.Client",
+            {f"net.neoforged:neoforge:{build}:client":
+             f"net/neoforged/neoforge/{build}/neoforge-{build}-client.jar",
+             "net.neoforged.fancymodloader:loader:10.0.1":
+             "net/neoforged/fancymodloader/loader/10.0.1/loader-10.0.1.jar"}, flags)
+
+    def add_forge(self, mc: str, build: str, flags=("--installClient",)) -> None:
+        self._installer(
+            f"https://maven.minecraftforge.net/net/minecraftforge/forge/{mc}-{build}/forge-{mc}-{build}-installer.jar",
+            f"{mc}-forge-{build}", mc, "net.minecraftforge.bootstrap.ForgeBootstrap",
+            {f"net.minecraftforge:forge:{mc}-{build}:client":
+             f"net/minecraftforge/forge/{mc}-{build}/forge-{mc}-{build}-client.jar"}, flags)
 
     def _maven_jar(self, repo: str, name: str, sidecar: bool) -> dict:
         """A library in a Maven repository; with a .sha1 file next to it, like real ones have."""

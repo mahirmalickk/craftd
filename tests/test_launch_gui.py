@@ -47,15 +47,15 @@ def window(app, inst):
     return win
 
 
-def test_launch_button_not_for_neoforge_yet(app):
+def test_launch_button_for_every_loader(app):
     qapp()
-    neo = app.manager.create("NeoForge 26.3", "26.3", "neoforge")
-    win = window(app, neo)
-    assert win.launch_btn.text() == "▶ Launch" and not win.launch_btn.isEnabled()
-    assert "1.3.2" in win.launch_btn.toolTip()
-    fabric = app.manager.create("Fabric", "26.3", "fabric")
-    win.refresh_instances(select_id=fabric.id)
-    assert win.launch_btn.isEnabled()
+    win = None
+    for loader in ("vanilla", "fabric", "quilt", "neoforge", "forge"):
+        inst = app.manager.create(f"{loader} 26.3", "26.3", loader)
+        if win is None:
+            win = window(app, inst)
+        win.refresh_instances(select_id=inst.id)
+        assert win.launch_btn.text() == "▶ Launch" and win.launch_btn.isEnabled(), loader
 
 
 def test_launch_runs_the_game_then_notices_it_closed(app, tmp_path, monkeypatch):

@@ -18,7 +18,7 @@ from .dialogs import _muted, fit_combo
 from .workers import Runner
 
 HIT_ROLE = Qt.ItemDataRole.UserRole + 20
-PACK_LOADERS = ["fabric", "quilt"]  # what Craftd can launch; NeoForge and Forge packs come back in 1.3.2
+PACK_LOADERS = ["fabric", "quilt", "neoforge", "forge"]
 
 
 class ModpacksDialog(QDialog):
@@ -49,7 +49,7 @@ class ModpacksDialog(QDialog):
         self.search.setPlaceholderText("Search Modrinth modpacks")
         self.search.setClearButtonEnabled(True)
         self.loader = QComboBox()
-        self.loader.addItem("Fabric or Quilt", None)  # NeoForge and Forge packs come in 1.3.2
+        self.loader.addItem("Any loader", None)
         for key in PACK_LOADERS:
             self.loader.addItem(LOADER_LABELS[key], key)
         self.mc = QComboBox()

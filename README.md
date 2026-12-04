@@ -7,7 +7,7 @@ instance, such as going from 26.2 to 26.3.
 Craftd covers instances, the mod manager, the Modrinth browser (mods, resource packs, shaders), modpacks, sharing
 instances with friends, and Carry Over (mods, packs, settings and worlds). Since **1.3.0** it launches Minecraft
 itself, and since **1.3.1** it's its own launcher: sign in with your Microsoft account and press **▶ Launch** on a
-vanilla, Fabric or Quilt instance. NeoForge and Forge come in 1.3.2. Prism and MultiMC are optional: **Import from**
+vanilla, Fabric, Quilt, NeoForge or Forge instance. Prism and MultiMC are optional: **Import from**
 brings their instances over (linked, so both launchers can use them).
 
 ## Just want to use it? (Windows)
@@ -47,7 +47,7 @@ py -m venv .venv
 ```
 ✅ *Checkpoint:* ends with `Successfully installed ...`, no red `ERROR`.
 
-**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `214 passed`.
+**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `223 passed`.
 
 **5. Start Craftd:** `.venv\Scripts\python -m craftd` — afterwards just double-click `Craftd.bat`.
 If SmartScreen warns, click **More info → Run anyway**.
@@ -101,7 +101,7 @@ pip install -r requirements.txt
 ```bash
 pytest -q
 ```
-✅ *Checkpoint:* `214 passed`. The tests use a fake Modrinth, Mojang and Microsoft/Xbox/Minecraft servers, so they don't need internet.
+✅ *Checkpoint:* `223 passed`. The tests use a fake Modrinth, Mojang and Microsoft/Xbox/Minecraft servers, so they don't need internet.
 
 **5. Start Craftd**
 ```bash
@@ -214,8 +214,8 @@ are listed too. Vanilla instances can use resource packs; shaders need a mod loa
 
 Click **Browse Modpacks** in the sidebar to search Modrinth's modpacks (filter by loader and Minecraft version, sort
 by downloads, follows, updates). Pick a version and a name, then **Install**: Craftd downloads the pack, every mod in
-it (each checked against its SHA-1), and its settings into a new Craftd instance, ready to launch. Fabric and Quilt
-packs are listed for now; NeoForge and Forge packs come with 1.3.2.
+it (each checked against its SHA-1), and its settings into a new Craftd instance, ready to launch. Packs for every
+loader (Fabric, Quilt, NeoForge, Forge) are listed.
 
 ## Sharing an instance
 
@@ -309,7 +309,7 @@ The bar starts empty and fills to 100%: files already there or copied from anoth
 
 ## Launching Minecraft
 
-Select a vanilla, Fabric or Quilt instance and press **▶ Launch** (or double-click its tile, or right-click → **▶ Launch**). The first
+Select an instance (vanilla, Fabric, Quilt, NeoForge or Forge) and press **▶ Launch** (or double-click its tile, or right-click → **▶ Launch**). The first
 time, sign in under **Settings → Accounts**. Craftd then:
 
 1. refreshes your sign-in if it's about to expire (offline, it starts with the saved one; servers may not work),
@@ -318,7 +318,11 @@ time, sign in under **Settings → Accounts**. Craftd then:
    `maven.fabricmc.net`, `meta.quiltmc.org` and `maven.quiltmc.org`), each checked against its SHA-1,
 3. gets the right **Java** from Mojang the first time a version needs it (Java 8, 17, 21 or 25: the same ones the
    official launcher uses), kept in Craftd's data folder under `java`,
-4. starts Minecraft in the instance's folder, so its saves, settings and logs stay with the instance.
+4. for NeoForge or Forge, the first time you launch a loader build: downloads its **official installer** from
+   `maven.neoforged.net` or `maven.minecraftforge.net` (checked against its SHA-1) and runs it, without its window,
+   with Mojang's Java. It builds the loader's files into Craftd's game folder, and later launches reuse them (the
+   installer's log is in `game/loaders/`). NeoForge and Forge for Minecraft 1.13 and newer are supported,
+5. starts Minecraft in the instance's folder, so its saves, settings and logs stay with the instance.
 
 The Launch window shows one bar from 0 to 100% and closes when the game starts. While it runs, the button says
 **⏹ Stop** (quitting from the game's menu is safer). Craftd can be closed: the game keeps going. If Minecraft closes
@@ -412,6 +416,7 @@ craftd/
   gamefiles.py    Minecraft's own files from Mojang: version list, game jar, libraries, assets
   java.py         Java runtimes from Mojang (the official launcher's), per Minecraft version
   modloader.py    Fabric and Quilt for launching: their official profiles and Maven libraries
+  forge.py        NeoForge and Forge for launching: their official installers, run once per build
   launch.py       Launching: the command line from the version JSON, natives, the running game
   folders.py      Sidebar folders and custom icons (folders.json, icons/)
   mods.py         Mod folder scanning, jar fingerprinting, the hash cache, jar metadata
@@ -427,7 +432,7 @@ craftd/
   fonts/          Monocraft (SIL OFL) + Craftd's pixel symbols font
   assets/         Craftd's official logo (16×16) and the icons built from it (.png, .ico)
   gui/            PySide6 window, tabs, dialogs, theme (palettes + type scale), sidebar rows, workers
-tests/            Fake Modrinth + fake sign-in servers + 214 tests (engine and GUI)
+tests/            Fake Modrinth + fake sign-in servers + 223 tests (engine and GUI)
 ```
 Craftd's data (instances list, settings, cache, waitlists) lives in `%APPDATA%\Craftd` on Windows and
 `~/Library/Application Support/Craftd` on macOS. Set `CRAFTD_HOME` to use a different folder.
@@ -441,7 +446,7 @@ point); `tools/make_icon.py` and `tools/make_pixel_extras.py` rebuild the icons 
 - ✅ Downloading Minecraft's game files: jar, libraries, assets (1.2.1)
 - ✅ Launching vanilla Minecraft: Java from Mojang, the Launch button, Java and Memory settings (1.3.0)
 - ✅ Launching Fabric and Quilt; Craftd as its own launcher (new instances and modpacks live in Craftd) (1.3.1)
-- Launching NeoForge and Forge (1.3.2)
+- ✅ Launching NeoForge and Forge with their official installers (1.3.2)
 - ✅ Instances as an icon grid, with folders and custom icons (1.2.2)
 - ✅ Movable sidebar; resource packs and shaders from Modrinth, with Iris + Sodium (1.2.4)
 - Update notifications for new Craftd versions

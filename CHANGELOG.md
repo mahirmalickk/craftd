@@ -2,6 +2,20 @@
 
 All notable changes to Craftd. Newest first.
 
+## [1.3.2] - 2026-12-03 · NeoForge and Forge
+
+### Added
+- **▶ Launch for NeoForge and Forge instances**, mods included. The first launch of a loader build downloads its
+  **official installer** (from maven.neoforged.net or maven.minecraftforge.net, checked against its SHA-1) and runs
+  it without its window, using Mojang's Java. Later launches reuse what it built, and work offline. If something
+  is deleted, the installer simply runs again. Works for Minecraft 1.13 and newer (older Forge isn't supported yet)
+- Linked Prism/MultiMC NeoForge and Forge instances launch from Craftd with the build they already use
+
+### Changed
+- **+ New Instance** offers NeoForge and Forge again (it still starts on Vanilla), and **Browse Modpacks** lists
+  packs for every loader again
+- Launching gets Java before the loader, since NeoForge's and Forge's installers need it
+
 ## [1.3.1] - 2026-12-03 · Fabric and Quilt, and Craftd as its own launcher
 
 ### Added

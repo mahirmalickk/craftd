@@ -8,8 +8,8 @@
 5. Java starts in the instance's game folder. Its output goes to a log file, so the game keeps running
    (and never blocks on a full pipe) even if Craftd is closed.
 
-Vanilla (1.3.0), Fabric and Quilt (1.3.1: their profile is merged on top, see modloader.py).
-NeoForge and Forge come in 1.3.2.
+Vanilla (1.3.0), Fabric and Quilt (1.3.1: their profile is merged on top, see modloader.py), NeoForge and
+Forge (1.3.2: their official installer runs once, then its version JSON is merged on top, see forge.py).
 """
 
 from __future__ import annotations
@@ -41,8 +41,8 @@ Progress = Callable[[str], None]
 Step = Callable[[int, int], None]
 
 LAUNCHER_NAME = "Craftd"
-SUPPORTED_LOADERS = {"vanilla", "fabric", "quilt"}
-NEXT_LOADER_VERSION = {"neoforge": "1.3.2", "forge": "1.3.2"}
+SUPPORTED_LOADERS = {"vanilla", "fabric", "quilt", "neoforge", "forge"}
+NEXT_LOADER_VERSION: dict[str, str] = {}  # loaders that come in a later version (none right now)
 _PLACEHOLDER = re.compile(r"\$\{([^}]+)\}")
 
 
@@ -60,7 +60,7 @@ def can_launch(inst: Instance) -> str | None:
         return None
     when = NEXT_LOADER_VERSION.get(inst.loader)
     soon = f" That comes in Craftd {when}." if when else ""
-    return f"Craftd can launch vanilla, Fabric and Quilt instances so far, not {inst.loader_label} yet.{soon}"
+    return f"Craftd can't launch {inst.loader_label} instances yet.{soon}"
 
 
 @dataclass
@@ -342,10 +342,8 @@ class Launcher:
         account = self.account(progress)
         progress(f"Checking Minecraft {version}'s files…")
         try:
-            self.games.download(version, progress=progress, cancel=cancel, step=report(10, 550))
+            self.games.download(version, progress=progress, cancel=cancel, step=report(10, 500))
             details = self.games.version_details(version)
-            if inst.loader in ("fabric", "quilt"):
-                details = self._with_loader(inst, details, progress, cancel, report(550, 650))
         except GameFilesError as exc:
             raise LaunchError(str(exc)) from exc
         options = self.options()
@@ -357,9 +355,14 @@ class Launcher:
             component, major = required_component(details)
             progress(f"Checking Java {major}…")
             try:
-                java = self.java.ensure(component, progress=progress, cancel=cancel, step=report(650, 950))
+                java = self.java.ensure(component, progress=progress, cancel=cancel, step=report(500, 750))
             except (GameFilesError, JavaError) as exc:
                 raise LaunchError(f"Couldn't get Java {major}: {exc}") from exc
+        if inst.loader != "vanilla":  # after Java: NeoForge's and Forge's installers need it
+            try:
+                details = self._with_loader(inst, details, java, progress, cancel, report(750, 980))
+            except GameFilesError as exc:
+                raise LaunchError(str(exc)) from exc
         if cancel and cancel.is_set():
             raise LaunchError("Cancelled.")
         game_dir = inst.game_dir
@@ -382,21 +385,32 @@ class Launcher:
             step(1000, 1000)
         return LaunchPlan(inst, version, java, command, game_dir, logs / f"game-{safe}.log", account.name)
 
-    def _with_loader(self, inst: Instance, details: dict, progress: Progress, cancel, step) -> dict:
-        """Fabric or Quilt on top of Minecraft. Uses the instance's loader build; an instance that doesn't
-        say (made before Craftd kept track) gets the newest stable one, saved so it stays the same."""
+    def _with_loader(self, inst: Instance, details: dict, java: Path, progress: Progress, cancel, step) -> dict:
+        """The instance's loader on top of Minecraft. Uses the instance's loader build; one that doesn't say
+        (made before Craftd kept track) gets the newest stable one, saved so it stays the same."""
+        from .forge import ForgeInstalls
         from .modloader import ModLoaders, merge
-        loaders = ModLoaders(self.games)
         build = inst.loader_version
         if not build:
-            progress(f"Finding the newest {inst.loader_label} Loader for Minecraft {inst.game_version}…")
-            build = loaders.newest_stable(inst.loader, inst.game_version)
-            if inst.kind == "craftd":
+            progress(f"Finding the newest {inst.loader_label} for Minecraft {inst.game_version}…")
+            if inst.loader in ("fabric", "quilt"):
+                build = ModLoaders(self.games).newest_stable(inst.loader, inst.game_version)
+            else:
+                try:
+                    build = self.app.default_loader_version(inst.loader, inst.game_version)
+                except ValueError as exc:
+                    raise LaunchError(f"{exc}. Pick a {inst.loader_label} build in Edit Instance.") from exc
+            if inst.kind == "craftd" and build:
                 try:
                     self.app.manager.set_loader_version(inst, build)
                 except (OSError, AttributeError):
                     pass
-        profile = loaders.ensure(inst.loader, inst.game_version, build, progress=progress, cancel=cancel, step=step)
+        if inst.loader in ("fabric", "quilt"):
+            profile = ModLoaders(self.games).ensure(inst.loader, inst.game_version, build, progress=progress,
+                                                    cancel=cancel, step=step)
+        else:
+            profile = ForgeInstalls(self.games).ensure(inst.loader, inst.game_version, build, java,
+                                                       progress=progress, cancel=cancel, step=step)
         return merge(details, profile)
 
     def start(self, plan: LaunchPlan) -> GameProcess:

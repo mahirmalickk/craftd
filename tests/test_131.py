@@ -77,10 +77,9 @@ def test_merge_puts_the_loader_on_top():
     assert vanilla["mainClass"] == "net.minecraft.client.main.Main"  # the original isn't changed
 
 
-def test_fabric_and_quilt_can_launch_forge_cant_yet(app):
+def test_fabric_and_quilt_can_launch(app):
     assert can_launch(app.manager.create("F", "26.3", "fabric")) is None
     assert can_launch(app.manager.create("Q", "26.3", "quilt")) is None
-    assert "1.3.2" in can_launch(app.manager.create("N", "26.3", "neoforge"))
 
 
 @pytest.mark.parametrize("loader,build,main", [
@@ -147,7 +146,7 @@ def test_new_instance_window_starts_on_vanilla_and_has_no_create_in(app):
     _qapp()
     dlg = NewInstanceDialog(app)
     loaders = [dlg.loader.itemData(i) for i in range(dlg.loader.count())]
-    assert loaders == ["vanilla", "fabric", "quilt"]  # NeoForge and Forge come back in 1.3.2
+    assert loaders == ["vanilla", "fabric", "quilt", "neoforge", "forge"]  # NeoForge and Forge are back in 1.3.2
     assert dlg.loader.currentData() == "vanilla"
     dlg.version.setCurrentText("26.3")
     assert dlg.name.text() == "Vanilla 26.3"
@@ -207,15 +206,15 @@ def test_launch_a_fabric_instance_from_the_window(app, tmp_path, monkeypatch):
     assert "net.fabricmc.loader.impl.launch.knot.KnotClient" in args
 
 
-def test_modpack_search_only_lists_launchable_loaders(app, fake):
+def test_modpack_search_lists_every_loader(app, fake):
     from craftd.gui.main_window import MainWindow
     from craftd.gui.modpacks import ModpacksDialog
     _qapp()
     win = MainWindow(app)
     dlg = ModpacksDialog(app, win.runner, win)
     _settle(win)
-    assert [dlg.loader.itemData(i) for i in range(dlg.loader.count())] == [None, "fabric", "quilt"]
-    assert fake.last_search["loaders"] == ["fabric", "quilt"]  # "Fabric or Quilt": no NeoForge/Forge packs yet
+    assert [dlg.loader.itemData(i) for i in range(dlg.loader.count())] == [None, "fabric", "quilt", "neoforge", "forge"]
+    assert fake.last_search["loaders"] == ["fabric", "quilt", "neoforge", "forge"]  # 1.3.2: all of them again
 
 
 def test_saving_settings_keeps_dismissed_imports(app):

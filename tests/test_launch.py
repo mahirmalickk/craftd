@@ -163,9 +163,9 @@ def test_token_hidden_in_the_log():
 
 
 # ---- launching ------------------------------------------------------------------------------------------------------
-def test_neoforge_and_forge_not_yet(app):
-    assert "1.3.2" in can_launch(app.manager.create("N", "26.3", "neoforge"))
-    assert can_launch(app.manager.create("V", "26.3", "vanilla")) is None
+def test_every_loader_can_launch(app):
+    for loader in ("vanilla", "fabric", "quilt", "neoforge", "forge"):
+        assert can_launch(app.manager.create(loader, "26.3", loader)) is None
 
 
 def test_launch_needs_an_account(app):
@@ -175,11 +175,36 @@ def test_launch_needs_an_account(app):
     assert err.value.needs_sign_in
 
 
+FAKE_INSTALLER = """
+def install(jar, flag, root):
+    import json, os, sys, zipfile
+    with zipfile.ZipFile(jar) as zf:
+        plan = json.loads(zf.read("fake-install.json"))
+    if flag not in plan["flags"]:
+        print("joptsimple.UnrecognizedOptionException: " + flag.lstrip("-") + " is not a recognized option")
+        return 1
+    if not os.path.isfile(os.path.join(root, "launcher_profiles.json")):
+        print("There is no minecraft launcher profile in " + root)
+        return 1
+    for rel, text in plan["files"].items():
+        path = os.path.join(root, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").write(text)
+        print("Downloading library from " + rel)
+    print("  MainClass: net.neoforged.installertools.ConsoleTool")
+    print("The client installed successfully")
+    return 0
+"""
+
+
 def fake_java(tmp_path, exit_code=0) -> Path:
-    """A stand-in for java: records its arguments and prints like Minecraft."""
+    """A stand-in for java: records its arguments and prints like Minecraft. Run with -jar on a (fake)
+    NeoForge/Forge installer, it "installs" what the installer lists, like the real one would."""
     script = tmp_path / ("fake_java.py")
     script.write_text(
-        "import json, os, sys\n"
+        "import json, os, sys\n" + FAKE_INSTALLER +
+        "if sys.argv[1:2] == ['-jar']:\n"
+        "    sys.exit(install(sys.argv[2], sys.argv[3], sys.argv[4]))\n"
         "open(os.path.join(os.getcwd(), 'args.json'), 'w').write(json.dumps(sys.argv[1:]))\n"
         "print('[Render thread/INFO]: Setting user: ' + sys.argv[sys.argv.index('--username') + 1])\n"
         f"sys.exit({exit_code})\n")

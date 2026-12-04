@@ -168,6 +168,9 @@ def merge(vanilla: dict, profile: dict) -> dict:
     merged = dict(vanilla)
     loader_libs = []
     for lib in profile.get("libraries", []):
+        if ((lib.get("downloads") or {}).get("artifact") or {}).get("path"):
+            loader_libs.append(lib)  # NeoForge/Forge version JSONs already say where each file is
+            continue
         rel = maven_path(lib["name"])
         loader_libs.append({"name": lib["name"], "downloads": {"artifact": {
             "path": rel, "url": (lib.get("url") or "").rstrip("/") + "/" + rel, "sha1": lib.get("sha1"),
