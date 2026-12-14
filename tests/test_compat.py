@@ -26,7 +26,7 @@ def test_loader_and_minecraft_ranges(tmp_path):
                                                                        ("minecraft", "required", "[26.3,26.4)")]))
     old = issues_for(tmp_path, loader="neoforge", loader_version="26.3.0.30", label="NeoForge")
     assert [i.message for i in old] == ["Needs NeoForge 26.3.0.65 or newer, but this instance has NeoForge 26.3.0.30."]
-    assert "Prism" in old[0].fix
+    assert "Edit Instance" in old[0].fix and "Prism" not in old[0].fix
     assert issues_for(tmp_path, loader="neoforge", loader_version="26.3.0.110", label="NeoForge") == []
     wrong_mc = issues_for(tmp_path, game="26.2", loader="neoforge", loader_version="26.3.0.110", label="NeoForge")
     assert wrong_mc[0].message.startswith("Needs Minecraft 26.3 or newer and older than 26.4")

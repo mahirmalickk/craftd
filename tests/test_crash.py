@@ -41,7 +41,7 @@ def test_neoforge_loader_too_old(app):
     text = "Mod §esodium§r requires §6neoforge§r §o26.3.0.65 or above§r\n§7Currently, §6neoforge§r§7 is §o26.3.0.30"
     d = diagnose(text, make_inst(app))
     assert d.title == "sodium needs a different NeoForge version"
-    assert "Change the NeoForge version in Prism" in d.suggestions[0]
+    assert "Change the NeoForge version to" in d.suggestions[0] and "Edit Instance" in d.suggestions[0]
 
 
 def test_memory_and_java(app):

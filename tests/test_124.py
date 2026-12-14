@@ -264,7 +264,7 @@ def test_packs_tab_lists_removes_and_offers_iris(app, catalog, monkeypatch):
     assert [win.tabs.tabText(i).replace("&&", "&") for i in range(win.tabs.count())][:2] == ["Mods", "Packs & Shaders"]
     assert tab.resourcepacks.count.text() == "1 resource pack" and tab.shaders.count.text() == "1 shader"
     assert not tab.iris.isHidden() and tab.iris_btn.text() == "Add Iris + Sodium"
-    tab.shaders.table.selectRow(0)
+    tab.shaders.table.set_checked([0], True)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
     tab.shaders._remove()
     settle(win)

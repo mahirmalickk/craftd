@@ -311,9 +311,17 @@ class ModpacksDialog(QDialog):
             if not dest.is_file():
                 progress(f"Downloading {f['filename']}…")
                 app.client.download(f["url"], dest, (f.get("hashes") or {}).get("sha1"))
-            return mrpack.install(app.manager, app.client, dest, name or None, progress)
+            inst = mrpack.install(app.manager, app.client, dest, name or None, progress)
+            progress("Getting the modpack's logo…")
+            return inst, mrpack.find_logo(app.client, dest, app.home / "cache" / "logos")
 
-        def done(inst):
+        def done(result):
+            inst, logo = result
+            if logo:
+                try:
+                    app.folders.set_instance_icon(inst.id, logo)
+                except OSError:
+                    pass
             self.installed = inst
             self.install_btn.setEnabled(True)
             QMessageBox.information(self, "Craftd", f"Installed {inst.name}. Select it and press ▶ Launch to play.")

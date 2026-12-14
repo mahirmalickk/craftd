@@ -2,6 +2,85 @@
 
 All notable changes to Craftd. Newest first.
 
+## [1.4.0] - 2026-12-07 · Import from the Minecraft Launcher, the Modrinth App and CurseForge
+
+### Added
+- **Import from → Minecraft Launcher, Modrinth App and CurseForge** (they were "Coming soon"). Craftd finds each
+  one in its usual place, or you choose its folder once (Craftd remembers it). Pick the instances to bring over
+  and click Link. Like Prism instances, they're linked in place: the files stay where that launcher keeps them,
+  and Craftd plays them with its own official game files, so the other launcher doesn't need to be open
+  - **Minecraft Launcher:** every installation in launcher_profiles.json (and the Microsoft Store launcher's), with
+    its own game folder if it has one. Vanilla, Fabric, Quilt, NeoForge and Forge installations are recognized from
+    their version files; "Latest release" follows the newest version
+  - **Modrinth App:** read from the app's database, in both the current layout and the one from before mid-2026,
+    including a moved app folder. If the app is open and busy, Craftd reads a copy
+  - **CurseForge:** every profile and modpack in the Instances folder
+  - Instances Craftd can't play (OptiFine, LiteLoader…) are listed greyed out with the reason
+- **The "Found N instances…" note** counts these launchers too
+- **Modpacks show their logo.** A modpack installed from Browse Modpacks, or from an .mrpack file downloaded
+  from Modrinth, gets the pack's logo as its icon (Craftd looks the file up on Modrinth). Linked instances show
+  the picture their own launcher shows: the Modrinth App's instance icon, CurseForge's modpack logo (or a picture
+  you chose in CurseForge), or the Minecraft Launcher's own picture for an installation. Web logos are kept in
+  Craftd's cache, so they show offline too. Change Icon… still wins over all of them
+
+### How linked instances from these launchers behave
+- Craftd only reads their records and never writes them. **Rename** and **Edit Instance** change how Craftd plays
+  the instance; the other launcher keeps its own settings. A rename or version change made in the other launcher
+  shows up in Craftd
+- They're **unlinked**, not deleted: delete them in their own launcher. If one disappears there, it disappears here
+- **Copy Instance…** makes a Craftd instance from one (without that launcher's own files, like the Minecraft
+  Launcher's shared versions and assets)
+- When the other launcher didn't say which loader build an instance uses, Craftd keeps the one it picks on first
+  launch
+
+## [1.3.4] - 2026-12-05 · Cleanup after the NeoForge test
+
+### Added
+- **Change Version warns about mods that need one exact version.** When another mod needs exactly the
+  version you have (Iris 1.11.7 needs exactly Sodium 0.9.2), a warning says so at the top, the needed build is
+  marked "needed by Iris", and picking a different one asks first ("Install Anyway" / Cancel)
+- **Packs & Shaders get the new list look**: a select box and a trash can on every pack. Click rows (or
+  Shift-click) to select; the buttons give way to "N selected · Remove · Clear". Right-clicking a selected pack
+  acts on all the selected ones
+
+### Changed
+- **Crash Help points at Craftd, not Prism**: to change the loader version it says Edit Instance (right-click
+  the instance → Edit Instance… → Loader version); for memory and Java it points at Settings → Memory and
+  Settings → Java; to remove a mod, its trash can
+- The on/off switch uses the same green in both themes (Netherite's), so its black slider square is easy to see in
+  Iron too
+- Update All now refreshes the other tabs like the other update buttons do
+
+### Fixed
+- **Exit codes show as Windows shows them**: "exit code -1" instead of "exit code 4294967295" (also in the NeoForge
+  and Forge installer message)
+- **Crash Help uses real mod names** ("Sodium 0.9.2+mc26.3", not "sodium  " with a double space). It now reads the
+  mod table in NeoForge/Forge crash reports, and falls back to the names inside the instance's jars
+- Long version names in Change Version wrap instead of running off the edge
+- The selection bar in the Mods list is exactly as tall as the buttons it replaces
+
+## [1.3.3] - 2026-12-04 · A new mod list (and a Settings icon)
+
+### Added
+- **An on/off switch on every mod** (pixel art by Mahir). Flipping it slides the knob across one pixel at a time
+  while the green fills in behind it. With Windows' *Animation effects* turned off, it just switches
+- **A trash can on every mod**: click it to delete that mod (Craftd asks first). It turns red when you point at it
+- **A new Settings icon** (pixel art by Mahir) on the Settings button, in place of the ⚙ symbol. It grows with
+  Large text so its pixels always match the font's
+- **Select several mods** with the new checkbox column, or by clicking a row. Shift-click selects a range; the
+  header box, or Ctrl+A, selects all. While mods are selected, the buttons at the top become **Enable**,
+  **Disable**, **Update**, **Remove** and **Clear**. Esc clears the selection and Delete removes the selected mods
+
+### Changed
+- **Version and File are one column**: the version, with the file name under it. After Check for Updates, the
+  newer version shows in green on the second line
+- The **Remove** button at the top is gone. Use the trash can, the selection bar or the right-click menu
+- Right-clicking a selected mod acts on every selected mod; right-clicking any other row acts on just that one
+
+### Fixed
+- Turning a mod on and off quickly could show a "file not found" error, or leave it in the wrong state.
+  Refreshes of the mod list now wait their turn, and a scan skips a jar renamed while it's being read
+
 ## [1.3.2] - 2026-12-03 · NeoForge and Forge
 
 ### Added

@@ -68,6 +68,30 @@ class Installer:
                 pass
         return self.cache.projects.get(project_id, {}).get("title") or project_id
 
+    def pinned_by(self, targets: list[LocalMod], installed: list[LocalMod]) -> list[tuple[LocalMod, LocalMod, str]]:
+        """Installed mods whose Modrinth version requires one exact version of a target mod, like Iris 1.11.7
+        requiring exactly Sodium 0.9.2. Returns (dependent, target, pinned version id) for each. Changing that
+        target to any other version stops the dependent from loading until it's changed too."""
+        wanted = {m.project_id: m for m in targets if m.project_id}
+        if not wanted:
+            return []
+        others = [m for m in installed if m.enabled and m.project_id and m.project_id not in wanted]
+        if not others:
+            return []
+        try:
+            versions = self.client.versions_from_hashes([m.sha1 for m in others])
+        except ModrinthError:
+            return []  # offline: no warning rather than a wrong one
+        found = []
+        for dependent in others:
+            for dep in (versions.get(dependent.sha1) or {}).get("dependencies") or []:
+                target = wanted.get(dep.get("project_id"))
+                if target is None and dep.get("version_id"):  # some list only the version
+                    target = next((m for m in wanted.values() if m.version_id == dep.get("version_id")), None)
+                if target and dep.get("dependency_type") == "required" and dep.get("version_id"):
+                    found.append((dependent, target, dep["version_id"]))
+        return found
+
     @staticmethod
     def fits(inst: Instance, version: dict) -> bool:
         """Does a Modrinth version run on this instance's Minecraft version and loader?"""
@@ -292,9 +316,9 @@ class Installer:
 
     @staticmethod
     def set_enabled(mod: LocalMod, enabled: bool) -> None:
+        mod.locate()  # turned on/off since this LocalMod was scanned? act on where the file is now
         if enabled == mod.enabled:
             return
-        if enabled:
-            mod.path.rename(mod.path.with_name(mod.base_name))
-        else:
-            mod.path.rename(mod.path.with_name(mod.base_name + ".disabled"))
+        target = mod.path.with_name(mod.base_name if enabled else mod.base_name + ".disabled")
+        mod.path.rename(target)
+        mod.path, mod.enabled = target, enabled  # keep the shown mod in step until the next scan

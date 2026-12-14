@@ -94,6 +94,18 @@ def default_folder_icon(size: int) -> QPixmap:
     return _default("folder", _FOLDER, size)
 
 
+def icon_from_data(data: bytes | None, size: int) -> QPixmap | None:
+    """An icon from image bytes (a data: URI's contents, or a downloaded logo)."""
+    if not data:
+        return None
+    img = QImage.fromData(data)
+    return None if img.isNull() else _scaled(img, size)
+
+
+def icon_from_pixmap(pm: QPixmap | None, size: int) -> QPixmap | None:
+    return None if pm is None or pm.isNull() else _scaled(pm.toImage(), size)
+
+
 def icon_from_file(path: Path | None, size: int) -> QPixmap | None:
     if not path:
         return None

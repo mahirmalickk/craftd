@@ -252,6 +252,13 @@ def build_command(details: dict, *, version: str, java: Path, game_dir: Path, ga
 
 
 # ---- the running game -------------------------------------------------------------------------------------
+def signed_exit_code(code: int | None) -> int | None:
+    """Windows reports exit codes as unsigned 32-bit numbers: 4294967295 is really -1. Show them signed."""
+    if code is not None and code > 0x7FFFFFFF:
+        return code - 0x100000000
+    return code
+
+
 class GameProcess:
     """A running Minecraft. Its output goes to a file (it can outlive Craftd)."""
 
@@ -270,7 +277,7 @@ class GameProcess:
         code = self.popen.poll()
         if code is not None and self._log_file and not self._log_file.closed:
             self._log_file.close()
-        return code
+        return signed_exit_code(code)
 
     def stop(self) -> None:
         self.stopped_by_user = True
@@ -400,10 +407,14 @@ class Launcher:
                     build = self.app.default_loader_version(inst.loader, inst.game_version)
                 except ValueError as exc:
                     raise LaunchError(f"{exc}. Pick a {inst.loader_label} build in Edit Instance.") from exc
-            if inst.kind == "craftd" and build:
+            if build and inst.kind in ("craftd", "external"):  # keep playing the same build from now on
                 try:
-                    self.app.manager.set_loader_version(inst, build)
-                except (OSError, AttributeError):
+                    if inst.kind == "external":
+                        self.app.manager._set_overrides(inst, loader_version=build)  # only the build: names etc.
+                        # keep following the other launcher
+                    else:
+                        self.app.manager.set_loader_version(inst, build)
+                except (OSError, AttributeError, ValueError, StopIteration):
                     pass
         if inst.loader in ("fabric", "quilt"):
             profile = ModLoaders(self.games).ensure(inst.loader, inst.game_version, build, progress=progress,

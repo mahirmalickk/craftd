@@ -6,7 +6,11 @@ Craftd instance layout (inside the Craftd data folder):
 
 Prism and MultiMC instances are linked in place (they stay in the launcher's folder). Craftd only
 changes their files when you ask it to (carrying over, Edit Instance, Rename, Delete), and unlinking one
-from Craftd never deletes it. Since 1.3.1 Craftd is its own launcher: + New Instance and modpacks make
+from Craftd never deletes it.
+
+Since 1.4.0 instances in the Minecraft Launcher, the Modrinth App and CurseForge are linked in place too
+(kind "external", see external.py). Craftd never writes those launchers' own records: Rename and Edit Instance
+are kept in Craftd's linked.json ("overrides"), and they can be unlinked but not deleted from Craftd. Since 1.3.1 Craftd is its own launcher: + New Instance and modpacks make
 Craftd instances, and right-click → Move to Prism/MultiMC… puts one there if wanted (1.1–1.3.0 made new
 instances inside Prism or MultiMC).
 """
@@ -36,7 +40,20 @@ PRISM_LOADER_UIDS = {
     "net.minecraftforge": "forge",
 }
 INSTANCE_FILE = "craftd-instance.json"
-LAUNCHER_LABELS = {"prism": "Prism", "multimc": "MultiMC"}
+LAUNCHER_LABELS = {"prism": "Prism", "multimc": "MultiMC", "official": "Minecraft Launcher",
+                   "modrinth": "Modrinth App", "curseforge": "CurseForge"}
+OVERRIDABLE = ("name", "game_version", "loader", "loader_version")
+
+
+EXTERNAL_KEYS = ("official", "modrinth", "curseforge")
+# Copying an external instance into Craftd: leave out that launcher's own files (for .minecraft, the shared
+# game files, which Craftd keeps itself)
+COPY_SKIP = {
+    "official": shutil.ignore_patterns("versions", "libraries", "assets", "runtime", "webcache*", "launcher_*",
+                                       "treatment_tags.json", "*.craftd-tmp"),
+    "curseforge": shutil.ignore_patterns("minecraftinstance.json", "*.craftd-tmp"),
+    "modrinth": shutil.ignore_patterns("*.craftd-tmp"),
+}
 
 
 def compatible_loaders(loader: str) -> list[str]:
@@ -65,10 +82,11 @@ class Instance:
     loader: str
     root: Path
     game_dir: Path
-    kind: str = "craftd"  # "craftd", or "prism" for any instance linked in place from a launcher
-    launcher: str = ""  # for linked instances: "prism" or "multimc" (same instance format)
+    kind: str = "craftd"  # "craftd"; "prism" for Prism/MultiMC ones linked in place; "external" for the others
+    launcher: str = ""  # linked: "prism"/"multimc" (kind "prism"), "official"/"modrinth"/"curseforge" (external)
     created: float = field(default_factory=time.time)
     loader_version: str | None = None  # e.g. "26.3.0.110" for NeoForge, "0.17.2" for Fabric Loader
+    icon: str = ""  # external instances: the picture their launcher shows (file path, data: URI or web address)
 
     @property
     def mods_dir(self) -> Path:
@@ -83,9 +101,14 @@ class Instance:
         return f"{self.game_version} · {self.loader_label}"
 
     @property
+    def linked(self) -> bool:
+        """In another launcher's folder (linked in place), not Craftd's."""
+        return self.kind in ("prism", "external")
+
+    @property
     def launcher_label(self) -> str:
-        """'Prism' or 'MultiMC' for linked instances, '' for Craftd's own."""
-        return LAUNCHER_LABELS.get(self.launcher, "") if self.kind == "prism" else ""
+        """'Prism', 'Modrinth App'… for linked instances, '' for Craftd's own."""
+        return LAUNCHER_LABELS.get(self.launcher, "") if self.linked else ""
 
     @property
     def loader_text(self) -> str:
@@ -171,7 +194,13 @@ class InstanceManager:
                     kind="craftd", created=data.get("created", 0), loader_version=data.get("loader_version"),
                 )
             )
+        external = self._read_external()
         for entry in self._linked():
+            if entry.get("launcher") in EXTERNAL_KEYS:
+                inst = self._external_instance(entry, external)
+                if inst:
+                    out.append(inst)
+                continue
             path = Path(entry["path"])
             info = read_prism_instance(path, entry.get("launcher", "prism"))
             if not info:
@@ -185,6 +214,72 @@ class InstanceManager:
                 )
             )
         return out
+
+    # ---- the Minecraft Launcher, the Modrinth App and CurseForge --------------------------------------
+    def latest_versions(self) -> dict:
+        """{"release": id, "snapshot": id} from the version list Craftd saved last time it was online."""
+        try:
+            data = json.loads((self.home / "game" / "versions" / "version_manifest_v2.json").read_text(encoding="utf-8"))
+            return data.get("latest") or {}
+        except (OSError, ValueError):
+            return {}
+
+    def _read_external(self) -> dict:
+        """Everything in each linked launcher folder, read once per listing: {(launcher, folder): {key: Found}}."""
+        from . import external
+        wanted = {(e["launcher"], e["source"]) for e in self._linked() if e.get("launcher") in EXTERNAL_KEYS}
+        latest = self.latest_versions() if any(k == "official" for k, _ in wanted) else {}
+        out = {}
+        for launcher, source in wanted:
+            try:
+                out[(launcher, source)] = {f.key: f for f in external.find(launcher, Path(source), latest)}
+            except OSError:
+                out[(launcher, source)] = {}
+        return out
+
+    def _external_instance(self, entry: dict, external: dict) -> Instance | None:
+        found = external.get((entry["launcher"], entry["source"]), {}).get(entry["key"])
+        if found is None or (found.problem and not found.game_dir.is_dir()):
+            return None  # gone from that launcher (or its folder is); skip quietly, it comes back if it reappears
+        over = entry.get("overrides") or {}
+        return Instance(
+            id=entry["id"], name=over.get("name") or found.name,
+            game_version=over.get("game_version") or found.game_version,
+            loader=over.get("loader") or found.loader, root=found.game_dir, game_dir=found.game_dir,
+            kind="external", launcher=entry["launcher"], created=entry.get("linked", 0),
+            loader_version=over["loader_version"] if "loader_version" in over else found.loader_version,
+            icon=found.icon)
+
+    def discover_external(self, launcher: str, source: Path):
+        """Instances in that launcher's folder that aren't linked yet (with the ones Craftd can't play)."""
+        from . import external
+        linked = {(e.get("launcher"), e.get("source"), e.get("key")) for e in self._linked()}
+        found = external.find(launcher, source, self.latest_versions())
+        return [f for f in found if (launcher, str(f.source), f.key) not in linked]
+
+    def link_external(self, found) -> Instance:
+        if found.problem:
+            raise ValueError(f"Craftd can't play {found.name}: {found.problem}")
+        entries = self._linked()
+        source = str(found.source)
+        existing = next((e for e in entries if e.get("launcher") == found.launcher and e.get("source") == source
+                         and e.get("key") == found.key), None)
+        if existing is None:
+            existing = {"id": self._unique_id(f"{found.launcher}-" + slugify(found.name)), "launcher": found.launcher,
+                        "source": source, "key": found.key, "path": str(found.game_dir), "linked": time.time()}
+            entries.append(existing)
+            self._save_linked(entries)
+        return self.get(existing["id"])  # type: ignore[return-value]
+
+    def _set_overrides(self, inst: Instance, **changes) -> Instance:
+        """Rename / Edit Instance on an external instance: kept by Craftd, the other launcher is untouched."""
+        entries = self._linked()
+        entry = next(e for e in entries if e["id"] == inst.id)
+        over = dict(entry.get("overrides") or {})
+        over.update({k: v for k, v in changes.items() if k in OVERRIDABLE})
+        entry["overrides"] = over
+        self._save_linked(entries)
+        return self.get(inst.id) or inst
 
     def get(self, instance_id: str) -> Instance | None:
         return next((i for i in self.list() if i.id == instance_id), None)
@@ -218,8 +313,8 @@ class InstanceManager:
             (inst.root / INSTANCE_FILE).write_text(json.dumps(inst.to_json(), indent=2), encoding="utf-8")
 
     def remove(self, inst: Instance) -> None:
-        """Delete a Craftd instance, or unlink a Prism one (its files are left alone)."""
-        if inst.kind == "prism":
+        """Delete a Craftd instance, or unlink a linked one (its files are left alone)."""
+        if inst.linked:
             self._save_linked([e for e in self._linked() if e["id"] != inst.id])
         else:
             shutil.rmtree(inst.root, ignore_errors=True)
@@ -280,6 +375,9 @@ class InstanceManager:
         name = name.strip() or inst.name
         if loader == "vanilla":
             loader_version = None
+        if inst.kind == "external":
+            return self._set_overrides(inst, name=name, game_version=game_version, loader=loader,
+                                       loader_version=loader_version)
         if inst.kind != "prism":
             inst.name, inst.game_version, inst.loader, inst.loader_version = name, game_version, loader, loader_version
             (inst.root / INSTANCE_FILE).write_text(json.dumps(inst.to_json(), indent=2), encoding="utf-8")
@@ -308,6 +406,8 @@ class InstanceManager:
         name = name.strip()
         if not name:
             raise ValueError("The name can't be empty")
+        if inst.kind == "external":
+            return self._set_overrides(inst, name=name)
         if inst.kind == "prism":
             write_cfg_name(inst.root / "instance.cfg", name)
         else:
@@ -322,16 +422,21 @@ class InstanceManager:
             return self.link_prism(copy_instance(inst.root, name), inst.launcher or "prism")
         new = self.create(name, inst.game_version, inst.loader)
         shutil.rmtree(new.root / "minecraft", ignore_errors=True)
-        if inst.game_dir.is_dir():
-            shutil.copytree(inst.game_dir, new.root / "minecraft")
+        if inst.game_dir.is_dir():  # an external one becomes a Craftd instance, without its launcher's files
+            shutil.copytree(inst.game_dir, new.root / "minecraft",
+                            ignore=COPY_SKIP.get(inst.launcher) if inst.kind == "external" else None)
         new.loader_version = inst.loader_version
         (new.root / INSTANCE_FILE).write_text(json.dumps(new.to_json(), indent=2), encoding="utf-8")
         return self.get(new.id) or new
 
     def delete(self, inst: Instance, remove_folder=None) -> None:
-        """Delete an instance's files for good (linked ones too: they disappear from the launcher).
+        """Delete an instance's files for good (Prism/MultiMC ones too: they disappear from the launcher).
 
-        remove_folder(path) can send the folder to the Recycle Bin instead; it returns True when done."""
+        remove_folder(path) can send the folder to the Recycle Bin instead; it returns True when done.
+        Minecraft Launcher, Modrinth App and CurseForge instances are deleted in their own launcher, which
+        keeps its own records of them; Craftd only unlinks those."""
+        if inst.kind == "external":
+            raise ValueError(f"Delete {inst.name} in {inst.launcher_label}. Craftd can only unlink it.")
         if not (remove_folder and remove_folder(inst.root)):
             shutil.rmtree(inst.root)
         if inst.kind == "prism":
@@ -351,7 +456,7 @@ class InstanceManager:
     def move_to_launcher(self, inst: Instance, launcher: str, parent: Path, loader_version: str | None) -> Instance:
         """Turn a Craftd instance into a Prism/MultiMC one (linked back into Craftd): same name, version and
         loader, with everything in its game folder moved over and its waitlist kept."""
-        if inst.kind == "prism":
+        if inst.linked:
             raise ValueError(f"{inst.name} is already in {inst.launcher_label}")
         new = self.create_in_launcher(launcher, parent, inst.name, inst.game_version, inst.loader,
                                       loader_version or inst.loader_version)

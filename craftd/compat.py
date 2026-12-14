@@ -365,12 +365,12 @@ def check(metas: list[ModMeta], game_version: str, loader: str, loader_version: 
                     continue
                 if dep.kind in ("required", "optional") and not dep.pred.matches(have):
                     fix = (f"Install a build of {meta.name} made for Minecraft {game_version}." if did == "minecraft" else
-                           f"Use a different build of {meta.name}, or change the {label} version in Prism "
-                           f"(Edit → Version).")
+                           f"Use a different build of {meta.name}, or change the {label} version in Edit Instance "
+                           f"(right-click the instance).")
                     add("error", meta, f"Needs {label} {describe(dep.pred)}, but this instance has {label} {have}.", fix)
                 elif dep.kind == "breaks" and dep.pred.matches(have):
                     add("error", meta, f"Doesn't work with {label} {have}.",
-                        f"Use a different build of {meta.name}, or change the {label} version in Prism.")
+                        f"Use a different build of {meta.name}, or change the {label} version in Edit Instance.")
                 continue
             other_loader = _loader_of(did)
             if other_loader and other_loader != loader:

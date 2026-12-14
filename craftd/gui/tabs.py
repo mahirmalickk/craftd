@@ -6,10 +6,10 @@ import subprocess
 import sys
 
 from PySide6.QtCore import QEvent, QObject, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
-    QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QMessageBox, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..core import Craftd
@@ -19,8 +19,9 @@ from .. import packs as packlib
 from ..extras import human_size
 from ..sync import STATUS_LABELS, Candidate, Status
 from .browser import BrowseModsDialog
-from . import theme
-from .widgets import flow_row
+from . import pixelart, theme
+from .modlist import FILE_ROLE, NAME, SOURCE, UPDATE_ROLE, VERSION, ModList
+from .widgets import SwapRow, flow_row
 from .workers import Runner
 
 
@@ -121,9 +122,12 @@ class ModsTab(QWidget):
         self.inst: Instance | None = None
         self.mods: list[LocalMod] = []
         self.updates: dict[str, dict] = {}
+        self._scanning = self._scan_again = False
 
-        self.table = _table(["On", "Mod", "Version", "File", "Source"], stretch_cols=(1, 3))
-        self.table.itemChanged.connect(self._item_changed)
+        self.table = ModList()
+        self.table.toggled.connect(self._toggled)
+        self.table.remove_requested.connect(self.remove_mods)
+        self.table.checks_changed.connect(self._update_selection_bar)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._mod_menu)
         self.table.viewport().setAcceptDrops(True)
@@ -142,17 +146,44 @@ class ModsTab(QWidget):
         self.update_btn = QPushButton("Update All")
         self.update_btn.clicked.connect(self._update_all)
         self.update_btn.hide()
-        self.remove_btn = QPushButton("Remove")
-        self.remove_btn.clicked.connect(self._remove)
         self.refresh_btn = QPushButton("Refresh")
         self.refresh_btn.clicked.connect(self.reload)
         self.count = QLabel()
         self.count.setObjectName("Muted")
 
-        buttons = QHBoxLayout()
-        buttons.addWidget(flow_row(self.add_btn, self.file_btn, self.check_btn, self.update_btn, self.remove_btn,
-                                   self.refresh_btn), 1)
+        buttons_page = QWidget()
+        buttons = QHBoxLayout(buttons_page)
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.addWidget(flow_row(self.add_btn, self.file_btn, self.check_btn, self.update_btn, self.refresh_btn), 1)
         buttons.addWidget(self.count, 0, Qt.AlignmentFlag.AlignTop)
+
+        # While mods are checked, the buttons give way to what you can do with them (same spot: nothing jumps)
+        self.selection_bar = QFrame()
+        self.selection_bar.setObjectName("QueueBar")
+        self.selection_label = QLabel()
+        self.sel_enable_btn = QPushButton("Enable")
+        self.sel_enable_btn.clicked.connect(lambda: self.set_enabled(self.table.checked_mods(), True))
+        self.sel_disable_btn = QPushButton("Disable")
+        self.sel_disable_btn.clicked.connect(lambda: self.set_enabled(self.table.checked_mods(), False))
+        self.sel_update_btn = QPushButton("Update")
+        self.sel_update_btn.clicked.connect(
+            lambda: self.update_mods([m for m in self.table.checked_mods() if m.sha1 in self.updates]))
+        self.sel_remove_btn = QPushButton(" Remove")
+        self.sel_remove_btn.clicked.connect(lambda: self.remove_mods(self.table.checked_mods()))
+        self.sel_clear_btn = QPushButton("Clear")
+        self.sel_clear_btn.setToolTip("Unselect everything (Esc)")
+        self.sel_clear_btn.clicked.connect(self.table.clear_checks)
+        bar = QHBoxLayout(self.selection_bar)
+        bar.setContentsMargins(12, 4, 8, 4)
+        bar.addWidget(self.selection_label)
+        bar.addSpacing(8)
+        bar.addWidget(flow_row(self.sel_enable_btn, self.sel_disable_btn, self.sel_update_btn, self.sel_remove_btn), 1,
+                      Qt.AlignmentFlag.AlignVCenter)
+        bar.addWidget(self.sel_clear_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.top = SwapRow()
+        self.top.addWidget(buttons_page)
+        self.top.addWidget(self.selection_bar)
 
         self.issues: list = []
         self.problems = QFrame()
@@ -169,7 +200,7 @@ class ModsTab(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 8, 0, 0)
-        layout.addLayout(buttons)
+        layout.addWidget(self.top)
         layout.addWidget(self.problems)
         layout.addWidget(self.table, 1)
 
@@ -179,9 +210,11 @@ class ModsTab(QWidget):
         self.problems.hide()
         self.updates = {}
         self.update_btn.hide()
-        self.table.setRowCount(0)
+        self.table.clear_checks()
+        self.table.set_mods([])
+        self.mods = []
         enabled = bool(inst and inst.loader != "vanilla")
-        for b in (self.add_btn, self.file_btn, self.check_btn, self.remove_btn, self.refresh_btn):
+        for b in (self.add_btn, self.file_btn, self.check_btn, self.refresh_btn):
             b.setEnabled(enabled)
         if inst:
             self.reload()
@@ -191,9 +224,16 @@ class ModsTab(QWidget):
             self._fill(self.inst, self.mods)
 
     def reload(self) -> None:
+        """Rescan the mods folder. One scan at a time: asking again mid-scan runs one more scan afterwards,
+        so quick switch flips can't race each other or show an older scan last."""
         inst = self.inst
         if not inst:
             return
+        if self._scanning:
+            self._scan_again = True
+            return
+        self._scanning, self._scan_again = True, False
+
         def work(progress):
             mods = self.app.scanner.scan(inst)
             progress("Checking mod compatibility…")
@@ -205,8 +245,18 @@ class ModsTab(QWidget):
                 self.issues = issues
             self._fill(inst, mods)
             self._show_issue_bar()
+            finished()
 
-        self.runner.run(work, on_done=done)
+        def failed(message):
+            finished()
+            self.runner.default_error(message)
+
+        def finished():
+            self._scanning = False
+            if self._scan_again:
+                self.reload()
+
+        self.runner.run(work, on_done=done, on_error=failed)
 
     def _show_issue_bar(self) -> None:
         errors = [i for i in self.issues if i.severity == "error"]
@@ -232,42 +282,54 @@ class ModsTab(QWidget):
         if not self.inst or inst.id != self.inst.id:
             return  # the user switched instances while we were scanning
         self.mods = mods
-        self.table.blockSignals(True)
-        self.table.setRowCount(len(mods))
+        self.table.set_mods(mods)
         bad_files = {}
         for issue in self.issues:
             bad_files.setdefault(issue.file, issue)
         for row, mod in enumerate(mods):
-            version = mod.version_number or ""
-            if mod.sha1 in self.updates:
-                version += f"  →  {self.updates[mod.sha1].get('version_number')}"
-            self.table.setItem(row, 0, _check_item(mod.enabled))
             issue = bad_files.get(mod.filename) if mod.enabled else None
-            title_role = ("wrong_loader" if issue.severity == "error" else "unavailable") if issue else \
-                (None if mod.enabled else "faint")
-            self.table.setItem(row, 1, _text_item(("⚠ " if issue else "") + mod.title, title_role,
-                                                  issue.message if issue else None, bold=mod.enabled))
-            self.table.setItem(row, 2, _text_item(version, "available" if mod.sha1 in self.updates else "muted", mono=True))
-            self.table.setItem(row, 3, _text_item(mod.filename, "faint", mono=True))
-            self.table.setItem(row, 4, _text_item("Modrinth" if mod.on_modrinth else "Local file",
-                                                  "muted" if mod.on_modrinth else "faint"))
-        self.table.blockSignals(False)
+            title_role = ("wrong_loader" if issue.severity == "error" else "unavailable") if issue else None
+            self.table.setItem(row, NAME, _text_item(("⚠ " if issue else "") + mod.title, title_role,
+                                                     issue.message if issue else None, bold=True))
+            version = mod.version_number or "—"
+            update = self.updates.get(mod.sha1)
+            tip = f"{version}  →  {update.get('version_number')} available" if update else version
+            item = _text_item(version, None, f"{tip}\n{mod.filename}")
+            item.setData(FILE_ROLE, mod.filename)
+            if update:
+                item.setData(UPDATE_ROLE, update.get("version_number"))
+            self.table.setItem(row, VERSION, item)
+            self.table.setItem(row, SOURCE, _text_item("Modrinth" if mod.on_modrinth else "Local file",
+                                                       "muted" if mod.on_modrinth else "faint"))
         offline = "  (offline — showing names from the jars)" if self.app.scanner.offline else ""
         self.count.setText(f"{len(mods)} mods{offline}")
+        self._update_selection_bar()
 
-    def _item_changed(self, item: QTableWidgetItem) -> None:
-        if item.column() != 0 or item.row() >= len(self.mods):
-            return
-        mod = self.mods[item.row()]
+    def _toggled(self, mod: LocalMod, on: bool) -> None:
+        """A row's switch was flipped (the list is already sliding it)."""
         try:
-            self.app.installer.set_enabled(mod, item.checkState() == Qt.CheckState.Checked)
+            self.app.installer.set_enabled(mod, on)
         except OSError as exc:
             QMessageBox.warning(self, "Craftd", f"Couldn't rename {mod.filename}: {exc}")
         self.reload()
+        self.mods_changed.emit()
+
+    def _update_selection_bar(self) -> None:
+        chosen = self.table.checked_mods()
+        if not chosen:
+            self.top.setCurrentIndex(0)
+            return
+        self.selection_label.setText(f"{len(chosen)} selected")
+        self.sel_enable_btn.setEnabled(any(not m.enabled for m in chosen))
+        self.sel_disable_btn.setEnabled(any(m.enabled for m in chosen))
+        updatable = [m for m in chosen if m.sha1 in self.updates]
+        self.sel_update_btn.setText(f"Update ({len(updatable)})")
+        self.sel_update_btn.setVisible(bool(updatable))
+        self.sel_remove_btn.setIcon(QIcon(pixelart.trash(theme.color("danger"), 1, self.devicePixelRatioF())))
+        self.top.setCurrentIndex(1)
 
     def _selected(self) -> list[LocalMod]:
-        rows = sorted({i.row() for i in self.table.selectedIndexes()})
-        return [self.mods[r] for r in rows if r < len(self.mods)]
+        return self.table.checked_mods()
 
     def _browse(self) -> None:
         if not self.inst:
@@ -330,18 +392,17 @@ class ModsTab(QWidget):
         menu.addAction("Copy Name" if one else "Copy Names", lambda: QGuiApplication.clipboard().setText(
             "\n".join(m.title for m in mods)))
         menu.addSeparator()
-        menu.addAction("Remove…", self._remove)
+        menu.addAction("Remove…", lambda: self.remove_mods(mods))
         return menu
 
     def _mod_menu(self, pos) -> None:
+        """Right-click a checked row for all the checked mods, or any other row for just that one."""
         row = self.table.indexAt(pos).row()
         if row < 0 or row >= len(self.mods):
             return
-        if row not in {i.row() for i in self.table.selectedIndexes()}:
-            self.table.selectRow(row)
-        mods = self._selected()
-        if mods:
-            self.mod_menu(mods).exec(self.table.viewport().mapToGlobal(pos))
+        mod = self.mods[row]
+        mods = self.table.checked_mods() if mod.base_name in self.table.checked else [mod]
+        self.mod_menu(mods).exec(self.table.viewport().mapToGlobal(pos))
 
     def set_enabled(self, mods: list[LocalMod], on: bool) -> None:
         for m in mods:
@@ -359,7 +420,7 @@ class ModsTab(QWidget):
     def change_version(self, mod: LocalMod) -> None:
         from .dialogs import ChangeVersionDialog
         inst = self.inst
-        dialog = ChangeVersionDialog(self.app, self.runner, inst, mod, self)
+        dialog = ChangeVersionDialog(self.app, self.runner, inst, mod, self, installed=self.mods)
         if not dialog.exec() or not dialog.chosen_version:
             return
         version = dialog.chosen_version
@@ -376,6 +437,8 @@ class ModsTab(QWidget):
     def update_mods(self, mods: list[LocalMod]) -> None:
         inst = self.inst
         todo = [(m, self.updates[m.sha1]) for m in mods if m.sha1 in self.updates]
+        if not todo:
+            return
 
         def work(progress):
             out = []
@@ -395,16 +458,22 @@ class ModsTab(QWidget):
 
         self.runner.run(work, on_done=finished)
 
-    def _remove(self) -> None:
-        mods = self._selected()
-        if not mods:
+    def remove_mods(self, mods: list[LocalMod]) -> None:
+        """Delete mods after asking (the trash can, the selection bar, the Delete key or the right-click menu)."""
+        if not mods or not self.inst:
             return
-        names = "\n".join(f"• {m.title}" for m in mods)
-        if QMessageBox.question(self, "Remove mods", f"Delete these from {self.inst.name}?\n\n{names}") \
-                != QMessageBox.StandardButton.Yes:
+        if len(mods) == 1:
+            title, text = "Remove mod", f"Delete {mods[0].title} from {self.inst.name}?"
+        else:
+            names = "\n".join(f"• {m.title}" for m in mods)
+            title, text = "Remove mods", f"Delete these {len(mods)} mods from {self.inst.name}?\n\n{names}"
+        if QMessageBox.question(self, title, text) != QMessageBox.StandardButton.Yes:
             return
         for m in mods:
-            self.app.installer.remove(m)
+            try:
+                self.app.installer.remove(m)
+            except OSError as exc:
+                QMessageBox.warning(self, "Craftd", f"Couldn't delete {m.filename}: {exc}")
         self.reload()
         self.mods_changed.emit()
 
@@ -421,23 +490,7 @@ class ModsTab(QWidget):
         self.runner.run(lambda p: self.app.installer.check_updates(inst, mods), on_done=done)
 
     def _update_all(self) -> None:
-        inst = self.inst
-        todo = [(m, self.updates[m.sha1]) for m in self.mods if m.sha1 in self.updates]
-
-        def work(progress):
-            done = []
-            for mod, version in todo:
-                progress(f"Updating {mod.title}…")
-                done.append(self.app.installer.update(inst, mod, version))
-            return done
-
-        def finished(done):
-            self.updates = {}
-            self.update_btn.hide()
-            self.reload()
-            QMessageBox.information(self, "Craftd", "Updated:\n" + "\n".join(done))
-
-        self.runner.run(work, on_done=finished)
+        self.update_mods([m for m in self.mods if m.sha1 in self.updates])
 
 
 # =======================================================================================
@@ -461,12 +514,11 @@ class _PackSection(QWidget):
         self.folder_btn = QPushButton("Open Folder")
         self.folder_btn.setToolTip(f"Open this instance's {kind.folder} folder")
         self.folder_btn.clicked.connect(self._open_folder)
-        self.remove_btn = QPushButton("Remove")
-        self.remove_btn.clicked.connect(self._remove)
-        self.table = _table(["Name", "Size", "Kind"], stretch_cols=(0,))
+        self.table = ModList.packs()
+        self.table.remove_requested.connect(self.remove_packs)
+        self.table.checks_changed.connect(self._selection_changed)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._menu)
-        self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.viewport().setAcceptDrops(True)
         self.table.viewport().installEventFilter(self)
         head = QHBoxLayout()
@@ -478,19 +530,38 @@ class _PackSection(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
+        # while packs are checked, the buttons give way to what you can do with them (like the Mods list)
+        self.selection_bar = QFrame()
+        self.selection_bar.setObjectName("QueueBar")
+        self.selection_label = QLabel()
+        self.sel_remove_btn = QPushButton(" Remove")
+        self.sel_remove_btn.clicked.connect(lambda: self.remove_packs(self.selected()))
+        self.sel_clear_btn = QPushButton("Clear")
+        self.sel_clear_btn.setToolTip("Unselect everything (Esc)")
+        self.sel_clear_btn.clicked.connect(self.table.clear_checks)
+        bar = QHBoxLayout(self.selection_bar)
+        bar.setContentsMargins(12, 4, 8, 4)
+        bar.addWidget(self.selection_label)
+        bar.addSpacing(8)
+        bar.addWidget(self.sel_remove_btn)
+        bar.addStretch(1)
+        bar.addWidget(self.sel_clear_btn)
+        self.top = SwapRow()
+        self.top.addWidget(flow_row(self.add_btn, self.file_btn, self.folder_btn))
+        self.top.addWidget(self.selection_bar)
         layout.addLayout(head)
-        layout.addWidget(flow_row(self.add_btn, self.file_btn, self.folder_btn, self.remove_btn))
+        layout.addWidget(self.top)
         layout.addLayout(self.extra)
         layout.addWidget(self.table, 1)
         self._selection_changed()
 
     def fill(self, items: list[packlib.InstalledPack]) -> None:
         self.items = items
-        self.table.setRowCount(len(items))
+        self.table.set_mods(items)
         for row, p in enumerate(items):
-            self.table.setItem(row, 0, _text_item(p.name, tooltip=str(p.path), bold=True))
-            self.table.setItem(row, 1, _text_item(human_size(p.size), "muted"))
-            self.table.setItem(row, 2, _text_item("Folder" if p.is_folder else "Zip", "faint"))
+            self.table.setItem(row, 1, _text_item(p.name, tooltip=str(p.path), bold=True))
+            self.table.setItem(row, 2, _text_item(human_size(p.size), "muted"))
+            self.table.setItem(row, 3, _text_item("Folder" if p.is_folder else "Zip", "faint"))
         n = len(items)
         self.count.setText(f"{n} {self.kind.noun if n == 1 else self.kind.plural}")
         self._selection_changed()
@@ -498,14 +569,23 @@ class _PackSection(QWidget):
     def set_enabled(self, on: bool) -> None:
         for b in (self.add_btn, self.file_btn, self.folder_btn):
             b.setEnabled(on)
+        self.table.clear_checks()
         self._selection_changed()
 
     def selected(self) -> list[packlib.InstalledPack]:
-        rows = sorted({i.row() for i in self.table.selectedIndexes()})
-        return [self.items[r] for r in rows if r < len(self.items)]
+        return self.table.checked_mods()
+
+    def retheme(self) -> None:
+        self.fill(self.items)
 
     def _selection_changed(self) -> None:
-        self.remove_btn.setEnabled(bool(self.selected()))
+        chosen = self.selected()
+        if not chosen:
+            self.top.setCurrentIndex(0)
+            return
+        self.selection_label.setText(f"{len(chosen)} selected")
+        self.sel_remove_btn.setIcon(QIcon(pixelart.trash(theme.color("danger"), 1, self.devicePixelRatioF())))
+        self.top.setCurrentIndex(1)
 
     def _open_folder(self) -> None:
         if self.tab.inst:
@@ -540,12 +620,19 @@ class _PackSection(QWidget):
         self.tab.reload()
 
     def _remove(self) -> None:
-        packs = self.selected()
+        self.remove_packs(self.selected())
+
+    def remove_packs(self, packs: list[packlib.InstalledPack]) -> None:
+        """Delete packs after asking (the trash can, the selection bar, the Delete key or the right-click menu)."""
         if not packs or not self.tab.inst:
             return
-        names = "\n".join(f"• {p.name}" for p in packs)
-        if QMessageBox.question(self, f"Remove {self.kind.plural}",
-                                f"Delete these from {self.tab.inst.name}?\n\n{names}") != QMessageBox.StandardButton.Yes:
+        if len(packs) == 1:
+            title, text = f"Remove {self.kind.noun}", f"Delete {packs[0].name} from {self.tab.inst.name}?"
+        else:
+            names = "\n".join(f"• {p.name}" for p in packs)
+            title = f"Remove {self.kind.plural}"
+            text = f"Delete these {len(packs)} {self.kind.plural} from {self.tab.inst.name}?\n\n{names}"
+        if QMessageBox.question(self, title, text) != QMessageBox.StandardButton.Yes:
             return
         for p in packs:
             try:
@@ -555,13 +642,16 @@ class _PackSection(QWidget):
         self.tab.reload()
 
     def _menu(self, pos) -> None:
-        packs = self.selected()
-        if not packs:
+        """Right-click a checked row for all the checked packs, or any other row for just that one."""
+        row = self.table.indexAt(pos).row()
+        if row < 0 or row >= len(self.items):
             return
+        pack = self.items[row]
+        packs = self.selected() if self.table.key(pack) in self.table.checked else [pack]
         menu = QMenu(self)
         if len(packs) == 1:
             menu.addAction("Show in Folder", lambda: show_in_folder(packs[0].path))
-        menu.addAction("Remove…", self._remove)
+        menu.addAction("Remove…", lambda: self.remove_packs(packs))
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
     # drag .zip files onto the list
@@ -615,6 +705,10 @@ class PacksTab(QWidget):
         layout.setSpacing(14)
         layout.addWidget(self.resourcepacks, 1)
         layout.addWidget(self.shaders, 1)
+
+    def retheme(self) -> None:
+        for section in (self.resourcepacks, self.shaders):
+            section.retheme()
 
     def set_instance(self, inst: Instance | None) -> None:
         self.inst = inst

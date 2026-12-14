@@ -54,9 +54,15 @@ def _clean(text: str) -> str:
     return re.sub(r"§.", "", text)  # Minecraft formatting codes
 
 
+EDIT_LOADER = "Edit Instance (right-click the instance → Edit Instance… → Loader version)"
+
+
 def _names(text: str) -> dict[str, tuple[str, str]]:
     """mod id -> (display name, version), from the mod lists in crash reports and logs."""
     out: dict[str, tuple[str, str]] = {}
+    # NeoForge/Forge crash report "Mod List:" table:  file.jar  |Display Name  |modid  |version  |Manifest: …
+    for m in re.finditer(r"^\s*\S+\.jar\s*\|([^|\n]+?)\s*\|([a-z0-9_.\-]+)\s*\|(\S+)\s*\|", text, re.M):
+        out.setdefault(m.group(2), (m.group(1).strip(), m.group(3)))
     for m in re.finditer(r"^\s+([a-z0-9_.\-]+): (.+?) v(\S+)\s*$", text, re.M):  # crash report "Mods:" section
         out.setdefault(m.group(1), (m.group(2), m.group(3)))
     for m in re.finditer(r"^\s+(.+?) (\S+) \(([a-z0-9_.\-]+)\)\s*$", text, re.M):  # NeoForge "Mod List:"
@@ -83,15 +89,37 @@ def _loader_info(text: str, inst: Instance) -> tuple[str, str | None]:
     return inst.loader_label, inst.loader_version
 
 
+def _jar_names(inst: Instance) -> dict[str, tuple[str, str]]:
+    """mod id -> (display name, version) from the jars in the instance, for crashes that don't list mods."""
+    from .mods import mod_files, read_jar_metadata
+    out: dict[str, tuple[str, str]] = {}
+    mods_dir = getattr(inst, "mods_dir", None)
+    for path in mod_files(mods_dir) if mods_dir else []:
+        meta = read_jar_metadata(path)
+        if meta.get("id") and meta.get("name"):
+            version = str(meta.get("version") or "")
+            out.setdefault(meta["id"], (meta["name"], "" if version.startswith("$") else version))
+    return out
+
+
 def diagnose(text: str, inst: Instance, source: Path | None = None, when: float = 0.0) -> Diagnosis:
     text = _clean(text)
     names = _names(text)
+    for mid, (name, version) in _jar_names(inst).items():  # the crash's own list wins; jars fill the gaps
+        if mid not in names:
+            names[mid] = (name, version)
+        elif not names[mid][1] and version:
+            names[mid] = (names[mid][0], version)
 
     def nm(mid: str) -> str:
         return names.get(mid, (mid, ""))[0]
 
     def ver(mid: str) -> str:
         return names.get(mid, ("", ""))[1]
+
+    def nv(mid: str) -> str:
+        """"Sodium 0.9.2+mc26.3", or just "Sodium" when the version isn't known (no double space)."""
+        return f"{nm(mid)} {ver(mid)}".strip()
 
     loader, loader_ver = _loader_info(text, inst)
     d = None
@@ -105,7 +133,7 @@ def diagnose(text: str, inst: Instance, source: Path | None = None, when: float 
             explanation=f"{m['a']} {m['av']} refuses to run with {m['range']} of {m['b']}, and you have "
                         f"{m['b']} {m['bv']}.",
             suggestions=[f"Use the version of {m['a']} that {m['b']} {m['bv']} was made for, or a newer {m['b']}.",
-                         f"Or remove {m['b']} for now (Mods tab → select it → Remove)."],
+                         f"Or remove {m['b']} for now (Mods tab → its trash can)."],
             mods=[m["aid"], m["bid"]], excerpt=m.group(0))
 
     # 2. Fabric: a required mod is missing or the wrong version
@@ -133,9 +161,11 @@ def diagnose(text: str, inst: Instance, source: Path | None = None, when: float 
                 d = Diagnosis(f"{nm(a)} needs {nm(b)}", f"{nm(a)} needs {nm(b)} {m['range']}, which isn't installed.",
                               [f"Add {nm(b)} from Modrinth (Mods tab → Add from Modrinth)."], [a, b], excerpt=m.group(0))
             elif m["verb"] == "requires":
-                label = "NeoForge" if b == "neoforge" else nm(b)
-                fix = ([f"Change the NeoForge version in Prism (Edit → Version) to {m['range']}.",
-                        f"Or install a different build of {nm(a)} that supports NeoForge {have}."]
+                label = {"neoforge": "NeoForge", "forge": "Forge", "minecraft": "Minecraft"}.get(b, nm(b))
+                field = "Minecraft version" if b == "minecraft" else "Loader version"
+                fix = ([f"Change the {label} version to {m['range']} in Edit Instance (right-click the instance → "
+                        f"Edit Instance… → {field}).",
+                        f"Or install a different build of {nm(a)} that supports {label} {have}."]
                        if b in ("neoforge", "forge", "minecraft") else [f"Install {nm(b)} {m['range']}."])
                 d = Diagnosis(f"{nm(a)} needs a different {label} version",
                               f"{nm(a)} needs {label} {m['range']}, but this instance has {have}.", fix, [a, b],
@@ -160,12 +190,12 @@ def diagnose(text: str, inst: Instance, source: Path | None = None, when: float 
             where = f"Minecraft's {target}" if target else "Minecraft"
             d = Diagnosis(
                 title=f"{nm(mod)} doesn't fit this {loader} version",
-                explanation=(f"{nm(mod)} {ver(mod)} tried to hook into {where} and couldn't find what it expected. "
+                explanation=(f"{nv(mod)} tried to hook into {where} and couldn't find what it expected. "
                              f"That usually means this build of {nm(mod)} was made for a different "
                              f"{loader} version (you have {loader_ver or 'an unknown version'}) or Minecraft build."),
                 suggestions=[f"Try a newer or beta build of {nm(mod)}: Mods tab → Add from Modrinth → click "
                              f"{nm(mod)} → pick a version.",
-                             f"Or change the {loader} version in Prism (Edit → Version) to one this build of "
+                             f"Or change the {loader} version in {EDIT_LOADER} to one this build of "
                              f"{nm(mod)} was made for. Its changelog on Modrinth usually says which.",
                              f"If another mod needs this exact {nm(mod)} version (like Iris needs a specific "
                              f"Sodium), you may have to remove that mod until it updates."],
@@ -175,13 +205,14 @@ def diagnose(text: str, inst: Instance, source: Path | None = None, when: float 
     if d is None and "java.lang.OutOfMemoryError" in text:
         d = Diagnosis("Minecraft ran out of memory",
                       "The game used up all the memory it was allowed to have.",
-                      ["In Prism: Edit → Settings → Java → raise Maximum memory (e.g. to 6144 MiB)."],
+                      ["In Settings → Memory, raise Maximum (e.g. to 6144 MB). Modpacks usually want 4–8 GB."],
                       excerpt="java.lang.OutOfMemoryError")
     if d is None:
         m = re.search(r"UnsupportedClassVersionError|compiled by a more recent version of the Java Runtime", text)
         if m:
             d = Diagnosis("Wrong Java version", "A mod was built for a newer Java than the one this instance uses.",
-                          ["In Prism: Edit → Settings → Java → Auto-detect, and pick the newest Java."],
+                          ["In Settings → Java, choose Automatic (recommended): Craftd gets the Java this Minecraft version "
+                           "needs from Mojang."],
                           excerpt=m.group(0))
 
     # 6. A class from another mod is missing

@@ -31,10 +31,9 @@ def test_import_from_window(qapp, app, mmc, monkeypatch):
     app.settings.multimc_folder = ""
     dlg = ImportDialog(app)
     titles = [r.radio.text() for r in dlg.findChildren(type(dlg.rows["prism"]))]
-    assert titles == ["Prism Launcher", "MultiMC", "Modpack file (.mrpack)", "Official Minecraft Launcher",
-                      "Modrinth App", "CurseForge App"]
-    soon = [r for r in dlg.findChildren(type(dlg.rows["prism"])) if not r.isEnabled()]
-    assert len(soon) == 3
+    assert titles == ["Prism Launcher", "MultiMC", "Minecraft Launcher", "Modrinth App", "CurseForge",
+                      "Modpack file (.mrpack)"]  # 1.4.0: the last three aren't "Coming soon" anymore
+    assert all(r.isEnabled() for r in dlg.findChildren(type(dlg.rows["prism"])))
     assert "Import" not in dlg.next_btn.text() and dlg.next_btn.text() == "Next"
     dlg.rows["multimc"].radio.setChecked(True)
     assert not dlg.folder_box.isHidden() and not dlg.next_btn.isEnabled()  # needs a real folder first
@@ -114,8 +113,8 @@ def test_mods_right_click_menu(qapp, app, fake, boxes, tmp_path, monkeypatch):
     dlg = ChangeVersionDialog(app, win.runner, inst, sodium, win)
     settle(qapp, win)
     texts = [dlg.list.item(r).text() for r in range(dlg.list.count())]
-    assert len(texts) == 2 and any("0.7.2+26.3" in t and "(installed)" in t for t in texts)
-    current = next(r for r, t in enumerate(texts) if "(installed)" in t)
+    assert len(texts) == 2 and any("0.7.2+26.3" in t and "installed" in t for t in texts)
+    current = next(r for r, t in enumerate(texts) if "installed" in t)
     dlg.list.setCurrentRow(current)
     assert not dlg.ok.isEnabled()  # it's already the installed one
     row = next(r for r, t in enumerate(texts) if "0.7.1" in t)

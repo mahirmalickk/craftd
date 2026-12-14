@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
-from PySide6.QtWidgets import QLabel, QLayout, QSizePolicy, QStyle, QStyledItemDelegate, QWidget
+from PySide6.QtWidgets import QLabel, QLayout, QSizePolicy, QStackedWidget, QStyle, QStyledItemDelegate, QWidget
 
 from . import theme
 
@@ -189,6 +189,7 @@ class FlowLayout(QLayout):
 def flow_row(*widgets, spacing: int = 6) -> QWidget:
     """A row of widgets that wraps onto the next line when the window is narrow."""
     row = QWidget()
+    row.setObjectName("FlowRow")
     lay = FlowLayout(row, spacing)
     for wdg in widgets:
         lay.addWidget(wdg)
@@ -227,3 +228,30 @@ class ElidedLabel(QLabel):
 
     def _refresh(self) -> None:
         QLabel.setText(self, self.fontMetrics().elidedText(self._full, self._mode, max(0, self.width())))
+
+
+class SwapRow(QStackedWidget):
+    """Rows that take turns in one spot (the buttons, and the bar that replaces them while things are selected).
+
+    Exactly as tall as the tallest of them at the current width, so swapping never moves what's below and a
+    row of buttons that fits on one line isn't padded to the height it would need if every button wrapped."""
+
+    def _height(self, width: int) -> int:
+        pages = [self.widget(i) for i in range(self.count())]
+        return max((p.heightForWidth(width) if p.hasHeightForWidth() else p.sizeHint().height()) for p in pages) \
+            if pages else 0
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._height(width)
+
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint()
+        return QSize(hint.width(), self._height(self.width() if self.width() > 50 else hint.width()))
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint()
+        return QSize(hint.width(), self._height(self.width() if self.width() > 50 else hint.width()))
+

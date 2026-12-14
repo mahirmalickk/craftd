@@ -129,7 +129,7 @@ def test_mods_tab_toggle_and_browse(qapp, app, fake, boxes):
     settle(qapp, win)
     table = win.mods_tab.table
     assert table.item(0, 1).text() == "Sodium"
-    table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
+    table.flip(0)  # the row's switch
     settle(qapp, win)
     assert [p.name for p in inst.mods_dir.iterdir()] == ["sodium-0.7.2+26.3.jar.disabled"]
 

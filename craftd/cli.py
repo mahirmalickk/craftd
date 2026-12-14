@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None, app: Craftd | None = None) -> int:
 
     if args.cmd == "list":
         for inst in app.manager.list():
-            tag = " [Prism]" if inst.kind == "prism" else ""
+            tag = f" [{inst.launcher_label}]" if inst.linked else ""
             print(f"{inst.id:28} {inst.name:28} {inst.summary}{tag}")
         return 0
 

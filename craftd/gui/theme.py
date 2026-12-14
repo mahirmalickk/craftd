@@ -22,7 +22,7 @@ PALETTES: dict[str, dict[str, str]] = {
         "on_accent": "#0d1a0d", "selected": "#2c3a2b", "hover": "#2d2829", "banner": "#29362a",
         "available": "#6fd36f", "unavailable": "#e6b450", "local": "#ada4a6", "installed": "#7aaee6",
         "wrong_loader": "#e39595", "waitlisted": "#a8a9c2", "warning_bg": "#3e3222", "scroll_track": "#2d2829",
-        "scroll": "#787375", "scroll_hover": "#938f91",
+        "scroll": "#787375", "scroll_hover": "#938f91", "danger": "#e5484d", "switch_on": "#5cb85c",
     },
     "light": {  # Iron: the block of iron (#dcdcdc), neutral gray; greens darkened to stay readable on it
         "bg": "#dcdcdc", "sidebar": "#cdcdcd", "surface": "#e8e8e8", "raised": "#efefef",
@@ -31,7 +31,7 @@ PALETTES: dict[str, dict[str, str]] = {
         "on_accent": "#ffffff", "selected": "#c4dcc8", "hover": "#d0d0d0", "banner": "#cfe3d2",
         "available": "#17632c", "unavailable": "#7c4b00", "local": "#555555", "installed": "#235791",
         "wrong_loader": "#933737", "waitlisted": "#4a576b", "warning_bg": "#eadcbf", "scroll_track": "#cecece",
-        "scroll": "#6f6f6f", "scroll_hover": "#595959",
+        "scroll": "#6f6f6f", "scroll_hover": "#595959", "danger": "#c62828", "switch_on": "#5cb85c",
     },
 }
 
@@ -117,6 +117,11 @@ def crisp(font: QFont) -> QFont:
         font.setStyleStrategy(QFont.StyleStrategy.NoAntialias)
         font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
     return font
+
+
+def is_pixel() -> bool:
+    """True while Craftd's pixel font (Monocraft) is in use."""
+    return _pixel
 
 
 def color(role: str) -> str:
@@ -234,7 +239,7 @@ QMenu::separator {{ height: 1px; background: {p['border']}; margin: 5px 8px; }}
 #Excerpt {{ background: {p['input']}; border: 1px solid {p['border']}; border-radius: 8px; padding: 8px;
             color: {p['muted']}; }}
 #QueueBar {{ background: {p['sidebar']}; border: 1px solid {p['border']}; border-radius: 10px; }}
-#QueueBar QLabel {{ background: transparent; }}
+#QueueBar QLabel, #QueueBar QWidget#FlowRow {{ background: transparent; }}
 QProgressBar {{ background: {p['input']}; border: 1px solid {p['border']}; border-radius: 6px; min-height: 26px;
                color: {p['text']}; text-align: center; }}
 QProgressBar::chunk {{ background: {p['accent']}; border-radius: 5px; }}

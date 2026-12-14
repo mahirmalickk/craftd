@@ -144,6 +144,28 @@ def install(manager, client, pack: Path, name: str | None = None, progress: Prog
     return manager.get(inst.id) or inst
 
 
+def find_logo(client, pack: Path, cache_dir: Path) -> Path | None:
+    """The modpack's logo from Modrinth, saved in cache_dir. Modrinth knows every .mrpack it hosts by its hash,
+    so this works for packs from Browse Modpacks and for .mrpack files downloaded from modrinth.com. None for a
+    pack that isn't on Modrinth (like one made with Share Instance), or when offline."""
+    import hashlib
+    try:
+        sha1 = hashlib.sha1(pack.read_bytes()).hexdigest()
+        version = client.versions_from_hashes([sha1]).get(sha1)
+        project = client.project(version["project_id"]) if version and version.get("project_id") else None
+        url = (project or {}).get("icon_url")
+        if not url:
+            return None
+        suffix = PurePosixPath(url.split("?")[0]).suffix.lower()
+        dest = cache_dir / (hashlib.sha1(url.encode()).hexdigest() + (suffix if suffix in (".png", ".jpg", ".jpeg",
+                                                                                            ".webp", ".gif") else ".png"))
+        if not dest.is_file():
+            client.download(url, dest)
+        return dest
+    except Exception:  # a logo is a nice extra: never fail an install over it
+        return None
+
+
 # ---- Share Instance ------------------------------------------------------------------------------
 @dataclass
 class ShareOptions:

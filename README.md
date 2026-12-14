@@ -7,8 +7,9 @@ instance, such as going from 26.2 to 26.3.
 Craftd covers instances, the mod manager, the Modrinth browser (mods, resource packs, shaders), modpacks, sharing
 instances with friends, and Carry Over (mods, packs, settings and worlds). Since **1.3.0** it launches Minecraft
 itself, and since **1.3.1** it's its own launcher: sign in with your Microsoft account and press **▶ Launch** on a
-vanilla, Fabric, Quilt, NeoForge or Forge instance. Prism and MultiMC are optional: **Import from**
-brings their instances over (linked, so both launchers can use them).
+vanilla, Fabric, Quilt, NeoForge or Forge instance. Your other launchers are optional: **Import from** brings
+instances over from Prism, MultiMC, the Minecraft Launcher, the Modrinth App and CurseForge (linked, so both
+launchers can use them).
 
 ## Just want to use it? (Windows)
 
@@ -17,12 +18,12 @@ brings their instances over (linked, so both launchers can use them).
 2. Double-click `Craftd\Craftd.exe`. No Python needed. Keep it next to its `_internal` folder.
    If Windows SmartScreen says "Windows protected your PC", click **More info → Run anyway** (Craftd isn't
    code-signed).
-3. Click **Import from**, pick **Prism Launcher** (found automatically) or **MultiMC** (choose its `instances` folder
-   once), then tick the instances to link.
+3. Sign in with your Microsoft account, then click **+ New Instance**, or **Import from** to bring in your instances
+   from Prism, MultiMC, the Minecraft Launcher, the Modrinth App or CurseForge.
 
-You need Prism Launcher or MultiMC to play, and an internet connection for Modrinth. To update Craftd, delete the
-old `Craftd` folder and extract the new zip in its place: your instances and settings live in `%APPDATA%\Craftd`,
-so they stay.
+You need a Microsoft account that owns Minecraft: Java Edition, and an internet connection for Modrinth and the
+first download of each Minecraft version. To update Craftd, delete the old `Craftd` folder and extract the new zip
+in its place: your instances and settings live in `%APPDATA%\Craftd`, so they stay.
 
 The rest of this README is for running Craftd from source.
 
@@ -120,7 +121,16 @@ right-click it, choose **Open**, and if that doesn't work, run `chmod +x Craftd.
    - **MultiMC:** it runs from wherever you unzipped it, so choose its `instances` folder once (in MultiMC:
      **Folders → View Instance Folder**). Craftd remembers it in **Settings → General**.
    - **Modpack file (.mrpack):** a file from **Share Instance** or Modrinth (see below).
-   - The Official Minecraft Launcher, Modrinth App and CurseForge App are listed as *Coming soon*.
+   - **Minecraft Launcher** (the official one), **Modrinth App** and **CurseForge** (1.4.0): found in their usual
+     place (`%APPDATA%\.minecraft`, `%APPDATA%\ModrinthApp`, `C:\Users\you\curseforge\minecraft\Instances`), or
+     choose the folder once if you moved it. Every installation, instance or modpack is listed with its Minecraft
+     version and loader. Ones Craftd can't play (OptiFine, LiteLoader) are shown greyed out with the reason.
+     Craftd plays them with its own official game files, so those launchers don't need to be open. Craftd never
+     writes their own records: **Rename** and **Edit Instance** change only how Craftd plays them, and they're
+     unlinked rather than deleted (delete them in their own launcher). **Copy Instance…** makes a Craftd copy.
+     Mods that are also on Modrinth (most popular ones) can be updated in Craftd; CurseForge-only mods show as
+     *Local file* and are updated in CurseForge. Each one shows the picture its launcher shows (a modpack's logo,
+     for example).
 
    Click **Next**, tick your 26.2 instance and click **Link Selected**. Linked instances stay where they are, and
    **Unlink from Craftd** never deletes anything.
@@ -192,9 +202,19 @@ On an instance's **Mods** tab, click **Add from Modrinth…**:
 
 **Mods that aren't on Modrinth** (e.g. from CurseForge): click **Add File…**, or drag `.jar` files onto the mod list.
 
-**Right-click a mod** (or several) for: **Enable / Disable** (renames the jar to `.jar.disabled`, like Prism and
-MultiMC), **Update to …** (after **Check for Updates**), **Change Version…** (pick any build, including older ones),
-**View on Modrinth ↗**, **Show in Folder**, **Copy Name**, and **Remove…**.
+**The mod list:**
+- **The switch** on each row turns a mod on or off (it renames the jar to `.jar.disabled`, like Prism and MultiMC).
+- **The trash can** on each row deletes that mod (Craftd asks first).
+- **Select mods** with the checkboxes, or click anywhere on a row; **Shift-click** selects a range, the box in the
+  header selects all, **Ctrl+A** too. With mods selected, the buttons at the top become **Enable**, **Disable**,
+  **Update**, **Remove** and **Clear** (**Esc**). **Delete** removes the selected mods.
+- **Version** shows the mod's version with its file name under it. After **Check for Updates**, the newer version
+  shows in green in place of the file name.
+
+**Right-click a mod** for: **Enable / Disable**, **Update to …** (after **Check for Updates**), **Change Version…**
+(pick any build, including older ones), **View on Modrinth ↗**, **Show in Folder**, **Copy Name**, and **Remove…**.
+Right-click a selected mod to act on all the selected ones. If another mod needs one exact version of a mod (like
+Iris needs a specific Sodium), **Change Version** says so and asks before you install a different one.
 
 ## Resource packs and shaders
 
@@ -207,15 +227,15 @@ tab offers **Also Install Iris + Sodium**. Iris doesn't start without Sodium, so
 shader under **Options → Video Settings → Shader Packs**.
 
 The **Packs & Shaders** tab lists what an instance has, with **Add from Modrinth…**, **Add File…** (or drag `.zip`
-files onto the list), **Open Folder** and **Remove**. Right-click a pack for **Show in Folder**. Unzipped pack folders
-are listed too. Vanilla instances can use resource packs; shaders need a mod loader.
+files onto the list) and **Open Folder**. Each pack has a **trash can**; select several (click rows, Shift-click for a
+range) to **Remove** them together. Right-click a pack for **Show in Folder**. Unzipped pack folders are listed too. Vanilla instances can use resource packs; shaders need a mod loader.
 
 ## Modpacks
 
 Click **Browse Modpacks** in the sidebar to search Modrinth's modpacks (filter by loader and Minecraft version, sort
 by downloads, follows, updates). Pick a version and a name, then **Install**: Craftd downloads the pack, every mod in
-it (each checked against its SHA-1), and its settings into a new Craftd instance, ready to launch. Packs for every
-loader (Fabric, Quilt, NeoForge, Forge) are listed.
+it (each checked against its SHA-1), and its settings into a new Craftd instance, ready to launch, with the pack's
+logo as its icon. Packs for every loader (Fabric, Quilt, NeoForge, Forge) are listed.
 
 ## Sharing an instance
 
@@ -256,8 +276,9 @@ renaming or deleting: Craftd checks and asks.
 moves its mods, settings, worlds and waitlist into it. It stays in Craftd too, linked, so you can play it from
 either.
 
-**Other launchers:** when Prism or MultiMC has instances that aren't in Craftd yet, a note at the top says so
-("Found 8 instances in Prism…") with **Import from…** and **Not Now**. Not Now hides it until new ones appear.
+**Other launchers:** when Prism, MultiMC, the Minecraft Launcher, the Modrinth App or CurseForge has instances that
+aren't in Craftd yet, a note at the top says so ("Found 8 instances in Prism and 2 instances in CurseForge…") with
+**Import from…** and **Not Now**. Not Now hides it until new ones appear.
 
 **Edit Instance…** changes its name, Minecraft version, loader
 (Vanilla, Fabric, Quilt, NeoForge, Forge) or loader version, e.g. turn **26.3 Vanilla** into **26.3 Fabric**.
@@ -431,8 +452,9 @@ craftd/
   settings.py     Saved preferences (the Settings pages)
   fonts/          Monocraft (SIL OFL) + Craftd's pixel symbols font
   assets/         Craftd's official logo (16×16) and the icons built from it (.png, .ico)
-  gui/            PySide6 window, tabs, dialogs, theme (palettes + type scale), sidebar rows, workers
-tests/            Fake Modrinth + fake sign-in servers + 223 tests (engine and GUI)
+  gui/            PySide6 window, tabs, dialogs, theme (palettes + type scale), sidebar rows, workers;
+                  modlist.py is the Mods list, pixelart.py the switch, trash can and gear art
+tests/            Fake Modrinth + fake sign-in servers + 285 tests (engine and GUI)
 ```
 Craftd's data (instances list, settings, cache, waitlists) lives in `%APPDATA%\Craftd` on Windows and
 `~/Library/Application Support/Craftd` on macOS. Set `CRAFTD_HOME` to use a different folder.
@@ -449,10 +471,12 @@ point); `tools/make_icon.py` and `tools/make_pixel_extras.py` rebuild the icons 
 - ✅ Launching NeoForge and Forge with their official installers (1.3.2)
 - ✅ Instances as an icon grid, with folders and custom icons (1.2.2)
 - ✅ Movable sidebar; resource packs and shaders from Modrinth, with Iris + Sodium (1.2.4)
+- ✅ A new mod list: select boxes, on/off switches and a trash can on every row (1.3.3)
+- ✅ Crash Help points at Craftd's own settings; Packs & Shaders get the new list (1.3.4)
+- ✅ Import from the Minecraft Launcher, the Modrinth App and CurseForge (1.4.0)
 - Update notifications for new Craftd versions
 
 **Later**
-- Import from the Official Minecraft Launcher, the Modrinth App and the CurseForge App (*Coming soon* in Import from)
 - CurseForge as a second source (needs an approved CurseForge API key)
 - An optional auto mode: carry over without asking whenever every mod is Ready
 - A macOS app (`Craftd.app`); for now macOS runs from source

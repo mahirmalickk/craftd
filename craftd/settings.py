@@ -32,6 +32,10 @@ class Settings:
     prism_folder: str = ""  # "" = find Prism's instances folder automatically
     multimc_folder: str = ""  # MultiMC is portable, so this is set by the user (Settings or Import from)
     last_launcher: str = "prism"  # the launcher picked last in "Move to Prism/MultiMC…"
+    # Import from: folders picked for these launchers ("" = their usual place)
+    official_folder: str = ""  # the Minecraft Launcher's .minecraft
+    modrinth_folder: str = ""  # the Modrinth App's app folder (with app.db)
+    curseforge_folder: str = ""  # CurseForge's Instances folder
     # Prism/MultiMC instance folders the "Found N instances… Import from" note was dismissed for
     dismissed_imports: list = field(default_factory=list)
     # Mods

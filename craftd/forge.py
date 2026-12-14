@@ -200,11 +200,12 @@ class ForgeInstalls:
                         proc.kill()
                         raise LoaderError(f"The {who} installer took too long. See {log_path}")
                 code = proc.wait()
+                from .launch import signed_exit_code
                 if code == 0:
                     return
                 output = "\n".join(lines).lower()
                 if "not a recognized option" in output or "unrecognized option" in output:
                     continue  # this installer spells it the other way
-                raise LoaderError(f"The {who} installer stopped (exit code {code}): {last_output or 'no output'}. "
+                raise LoaderError(f"The {who} installer stopped (exit code {signed_exit_code(code)}): {last_output or 'no output'}. "
                                   f"See {log_path}")
         raise LoaderError(f"This {who} installer can't install without its window. See {log_path}")

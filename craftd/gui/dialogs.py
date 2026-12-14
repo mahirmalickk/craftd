@@ -262,6 +262,137 @@ class ImportPrismDialog(QDialog):
 
 
 # ---------------------------------------------------------------------------------------
+def external_folder(settings, launcher: str) -> Path | None:
+    """The folder to read for the Minecraft Launcher, the Modrinth App or CurseForge: the one picked before, or
+    where the launcher normally keeps things."""
+    from .. import external
+    saved = getattr(settings, f"{launcher}_folder", "")
+    if saved and external.looks_like(launcher, Path(saved)):
+        return Path(saved)
+    return external.default_folder(launcher)
+
+
+EXTERNAL_HELP = {
+    "official": "Choose the .minecraft folder (Windows: %APPDATA%\\.minecraft; macOS: ~/Library/Application "
+                "Support/minecraft).",
+    "modrinth": "Choose the Modrinth App's folder, the one with app.db in it (Windows: %APPDATA%\\ModrinthApp). "
+                "If you moved it, the app's settings show where.",
+    "curseforge": "Choose CurseForge's Instances folder (Windows: C:\\Users\\you\\curseforge\\minecraft\\Instances). "
+                  "If you moved it, CurseForge's Minecraft settings show the modding folder.",
+}
+
+
+class ImportExternalDialog(QDialog):
+    """Import from the Minecraft Launcher, the Modrinth App or CurseForge: tick instances, Link Selected."""
+
+    def __init__(self, app: Craftd, parent=None, launcher: str = "modrinth"):
+        super().__init__(parent)
+        from ..external import EXTERNAL
+        self.app, self.launcher = app, launcher
+        self.launcher_name = EXTERNAL[launcher]
+        self.setWindowTitle(f"Import from {self.launcher_name}")
+        self.setMinimumSize(620, 420)
+        self.folder = external_folder(app.settings, launcher)
+        self.found: list = []
+
+        self.folder_label = _muted("")
+        self.folder_label.setWordWrap(True)
+        change = QPushButton("Choose Folder…")
+        change.clicked.connect(self._choose)
+        top = QHBoxLayout()
+        top.addWidget(self.folder_label, 1)
+        top.addWidget(change, 0, Qt.AlignmentFlag.AlignTop)
+
+        self.list = QListWidget()
+        self.list.setWordWrap(True)
+        self.list.itemChanged.connect(lambda _i: self._count())
+        info = _muted(f"Instances are linked in place: Craftd plays them where they are, with its own official game "
+                      f"files, and never changes {self.launcher_name}'s own records. Renaming one or changing its "
+                      f"version in Craftd only changes how Craftd plays it.")
+        info.setWordWrap(True)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.link_btn = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.link_btn.setText("Link Selected")
+        self.link_btn.setProperty("primary", True)
+        self.buttons.accepted.connect(self._link)
+        self.buttons.rejected.connect(self.reject)
+        self.linked: list[Instance] = []
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(top)
+        layout.addWidget(self.list, 1)
+        layout.addWidget(info)
+        layout.addWidget(self.buttons)
+        self._refresh()
+
+    def _choose(self) -> None:
+        from .. import external
+        start = str(self.folder or Path.home())
+        path = QFileDialog.getExistingDirectory(self, f"{self.launcher_name}'s folder", start)
+        if not path:
+            return
+        folder = external.normalize(self.launcher, Path(path))
+        if not external.looks_like(self.launcher, folder):
+            QMessageBox.warning(self, "Craftd", f"That doesn't look like {self.launcher_name}'s folder.\n\n"
+                                + EXTERNAL_HELP[self.launcher])
+            return
+        self.folder = folder
+        setattr(self.app.settings, f"{self.launcher}_folder", str(folder))  # next time it opens right there
+        try:
+            self.app.settings.save(self.app.home)
+        except OSError:
+            pass
+        self._refresh()
+
+    def _refresh(self) -> None:
+        self.list.clear()
+        if not self.folder:
+            self.folder_label.setText(f"{self.launcher_name} wasn't found in its usual place. "
+                                      + EXTERNAL_HELP[self.launcher])
+            self.found = []
+            self._count()
+            return
+        self.folder_label.setText(str(self.folder))
+        try:
+            self.found = self.app.manager.discover_external(self.launcher, self.folder)
+        except OSError as exc:
+            self.found = []
+            self.list.addItem(f"Couldn't read it: {exc}")
+        self.list.blockSignals(True)
+        for f in self.found:
+            item = QListWidgetItem(f"{f.name}    {f.summary}" + (f"\n    {f.problem}" if f.problem else ""))
+            item.setData(Qt.ItemDataRole.UserRole, f.key)
+            if f.problem:
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)  # shown, with why it can't come over
+            else:
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked)
+            self.list.addItem(item)
+        self.list.blockSignals(False)
+        if not self.found:
+            self.list.addItem(f"No new {self.launcher_name} instances here (already linked ones are hidden).")
+        self._count()
+
+    def chosen(self) -> list:
+        keys = {self.list.item(r).data(Qt.ItemDataRole.UserRole) for r in range(self.list.count())
+                if self.list.item(r).checkState() == Qt.CheckState.Checked}
+        return [f for f in self.found if f.key in keys and not f.problem]
+
+    def _count(self) -> None:
+        n = len(self.chosen())
+        self.link_btn.setEnabled(n > 0)
+        self.link_btn.setText(f"Link {n}" if n else "Link Selected")
+
+    def _link(self) -> None:
+        for f in self.chosen():
+            try:
+                self.linked.append(self.app.manager.link_external(f))
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Craftd", f"Couldn't link {f.name}: {exc}")
+        self.accept()
+
+
+# ---------------------------------------------------------------------------------------
 class _OptionRow(QFrame):
     """One launcher in the Import from list: a radio button, a short line under it, maybe a tag."""
 
@@ -302,10 +433,12 @@ class _OptionRow(QFrame):
 class ImportDialog(QDialog):
     """Import from: pick the launcher (or a modpack file), then Next.
 
-    Prism is found automatically; MultiMC's folder is picked once and remembered. Other launchers
-    are listed as coming soon."""
+    Prism, the Minecraft Launcher, the Modrinth App and CurseForge are found automatically when they're in
+    their usual place; MultiMC's folder is picked once and remembered."""
 
-    SOON = ("Official Minecraft Launcher", "Modrinth App", "CurseForge App")
+    EXTERNAL_ROWS = (("official", "Minecraft Launcher", "The official launcher's installations"),
+                     ("modrinth", "Modrinth App", "Its instances and modpacks"),
+                     ("curseforge", "CurseForge", "Its profiles and modpacks"))
 
     def __init__(self, app: Craftd, parent=None):
         super().__init__(parent)
@@ -322,12 +455,17 @@ class ImportDialog(QDialog):
             "prism": _OptionRow("Prism Launcher", "Found automatically" if prism else
                                 "Not found automatically: you'll choose its folder next", found=bool(prism)),
             "multimc": _OptionRow("MultiMC", "Craftd remembers the folder you pick"),
-            "mrpack": _OptionRow("Modpack file (.mrpack)", "From Share Instance, or downloaded from Modrinth"),
         }
+        for key, title, what in self.EXTERNAL_ROWS:
+            here = external_folder(app.settings, key) is not None
+            self.rows[key] = _OptionRow(title, f"{what} · " + ("found automatically" if here else
+                                                              "not found automatically: you'll choose its folder"),
+                                        found=here)
+        self.rows["mrpack"] = _OptionRow("Modpack file (.mrpack)", "From Share Instance, or downloaded from Modrinth")
         group = QButtonGroup(self)
         for row in self.rows.values():
             group.addButton(row.radio)
-        soon_rows = [_OptionRow(name, soon=True) for name in self.SOON]
+        soon_rows: list = []
 
         # MultiMC's folder, shown while MultiMC is picked
         self.folder_box = QFrame()
@@ -858,7 +996,9 @@ class SettingsDialog(QDialog):
             jvm_args=self.jvm_args.text().strip(),
             max_memory_mb=self.max_mem.value(), min_memory_mb=min(self.min_mem.value(), self.max_mem.value()),
             last_launcher=self.app.settings.last_launcher,
-            dismissed_imports=list(self.app.settings.dismissed_imports))
+            dismissed_imports=list(self.app.settings.dismissed_imports),
+            official_folder=self.app.settings.official_folder, modrinth_folder=self.app.settings.modrinth_folder,
+            curseforge_folder=self.app.settings.curseforge_folder)
 
     def _preview(self, *_):
         from dataclasses import replace
@@ -998,6 +1138,9 @@ class EditInstanceDialog(QDialog):
         if inst.kind == "prism":
             where = _muted(f"Craftd changes {inst.launcher_label}'s own instance file (mmc-pack.json) and saves a "
                            f"backup next to it first. {inst.launcher_label} needs to be closed while it saves.")
+        elif inst.kind == "external":
+            where = _muted(f"Linked from {inst.launcher_label}: these changes are how Craftd plays it. "
+                           f"{inst.launcher_label} keeps its own settings for it, untouched.")
         else:
             where = _muted("This is a Craftd instance: only Craftd's own record changes.")
 
@@ -1347,11 +1490,13 @@ class InstallPackDialog(QDialog):
 class ChangeVersionDialog(QDialog):
     """Right-click a mod → Change Version: pick any build of it for this instance (older ones too)."""
 
-    def __init__(self, app: Craftd, runner: Runner, inst: Instance, mod, parent=None):
+    def __init__(self, app: Craftd, runner: Runner, inst: Instance, mod, parent=None, installed=None):
         super().__init__(parent)
         from ..instances import compatible_loaders
         self.app, self.inst, self.mod = app, inst, mod
         self.chosen_version: dict | None = None
+        self.versions: list[dict] = []
+        self.pins: list = []  # (dependent mod, this mod, the version id it needs)
         self.setWindowTitle(f"Change Version: {mod.title}")
         self.resize(560, 420)
         heading = QLabel(f"Builds of {mod.title} for {inst.summary}")
@@ -1359,7 +1504,19 @@ class ChangeVersionDialog(QDialog):
         heading.setWordWrap(True)
         self.list = QListWidget()
         self.list.setObjectName("Plain")
+        self.list.setWordWrap(True)  # long version names and notes wrap instead of hiding off the edge
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.status = _muted("Loading versions from Modrinth…")
+        # another mod needs one exact version of this one (Iris needs a specific Sodium): say so up front
+        self.pin_note = QLabel()
+        self.pin_note.setWordWrap(True)
+        self.pin_box = QFrame()
+        self.pin_box.setObjectName("WarnBanner")
+        pin_lay = QVBoxLayout(self.pin_box)
+        pin_lay.setContentsMargins(12, 10, 12, 10)
+        pin_lay.addWidget(self.pin_note)
+        self.pin_box.hide()
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         self.ok.setText("Install This Version")
@@ -1371,22 +1528,47 @@ class ChangeVersionDialog(QDialog):
         self.list.itemDoubleClicked.connect(lambda _i: self._pick())
         layout = QVBoxLayout(self)
         layout.addWidget(heading)
+        layout.addWidget(self.pin_box)
         layout.addWidget(self.list, 1)
         layout.addWidget(self.status)
         layout.addWidget(self.buttons)
-        pid = mod.project_id
-        runner.run(lambda p: app.client.project_versions(pid, compatible_loaders(inst.loader), [inst.game_version]),
-                   on_done=self._fill, on_error=lambda msg: self.status.setText(f"Couldn't load versions: {msg}"),
+        pid, others = mod.project_id, list(installed or [])
+
+        def work(_p):
+            versions = app.client.project_versions(pid, compatible_loaders(inst.loader), [inst.game_version])
+            return versions, app.installer.pinned_by([mod], others)
+
+        runner.run(work, on_done=self._fill, on_error=lambda msg: self.status.setText(f"Couldn't load versions: {msg}"),
                    progress=lambda _m: None)
 
-    def _fill(self, versions: list[dict]) -> None:
+    def number(self, version_id: str) -> str:
+        """A version id as its version number, when we know it."""
+        if version_id == self.mod.version_id and self.mod.version_number:
+            return self.mod.version_number
+        return next((v.get("version_number") for v in self.versions if v.get("id") == version_id), None) or version_id
+
+    def _fill(self, result) -> None:
+        versions, self.pins = result
         self.versions = versions
+        if self.pins:
+            lines = []
+            for dependent, _mod, vid in self.pins:
+                now = " (the one you have now)" if vid == self.mod.version_id else ""
+                lines.append(f"{dependent.title} needs exactly {self.mod.title} {self.number(vid)}{now}.")
+            who = " and ".join(sorted({d.title for d, _m, _v in self.pins}))
+            self.pin_note.setText("⚠ " + " ".join(lines) + f" A different version stops {who} from loading "
+                                  f"until {who} has a build made for it.")
+            self.pin_box.show()
+        needed = {vid: d.title for d, _m, vid in self.pins}
         for v in versions:
             kind = v.get("version_type", "release")
             date = (v.get("date_published") or "")[:10]
-            text = f"{v.get('version_number')}    {'' if kind == 'release' else kind + ' · '}{date}"
+            parts = [v.get("version_number") or "", date] + ([kind] if kind != "release" else [])
             if v.get("id") == self.mod.version_id:
-                text += "    (installed)"
+                parts.append("installed")
+            if v.get("id") in needed:
+                parts.append(f"needed by {needed[v.get('id')]}")
+            text = "  ·  ".join(p for p in parts if p)
             item = QListWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, v.get("id"))
             self.list.addItem(item)
@@ -1397,11 +1579,30 @@ class ChangeVersionDialog(QDialog):
         ok = 0 <= row < len(getattr(self, "versions", [])) and self.versions[row].get("id") != self.mod.version_id
         self.ok.setEnabled(ok)
 
+    def broken_by(self, version: dict) -> list[str]:
+        """The mods that stop loading if this version is installed."""
+        return sorted({d.title for d, _m, vid in self.pins if vid != version.get("id")})
+
     def _pick(self) -> None:
         row = self.list.currentRow()
         if not self.ok.isEnabled() or row < 0:
             return
-        self.chosen_version = self.versions[row]
+        version = self.versions[row]
+        broken = self.broken_by(version)
+        if broken:
+            who = " and ".join(broken)
+            needs = "; ".join(f"{d.title} needs {self.mod.title} {self.number(vid)}" for d, _m, vid in self.pins
+                              if d.title in broken)
+            box = QMessageBox(QMessageBox.Icon.Warning, "Change Version",
+                              f"{needs}.\n\nIf you install {self.mod.title} {version.get('version_number')}, {who} "
+                              f"won't load until it has a build made for it (Change Version on {who} too, or remove "
+                              f"it for now).", parent=self)
+            anyway = box.addButton("Install Anyway", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.exec()
+            if box.clickedButton() is not anyway:
+                return
+        self.chosen_version = version
         self.accept()
 
 

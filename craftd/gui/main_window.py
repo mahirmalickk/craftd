@@ -15,10 +15,11 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..core import Craftd
-from ..instances import Instance
+from ..external import EXTERNAL
+from ..instances import LAUNCHER_LABELS, Instance
 from ..launchers import LAUNCHERS, available
 from .dialogs import (
-    EditInstanceDialog, ImportDialog, ImportPrismDialog, InstallPackDialog, NewInstanceDialog, SettingsDialog,
+    EditInstanceDialog, ImportDialog, ImportExternalDialog, ImportPrismDialog, external_folder, InstallPackDialog, NewInstanceDialog, SettingsDialog,
     ShareDialog,
 )
 from ..launch import can_launch
@@ -26,7 +27,8 @@ from .play import CrashedDialog, LaunchDialog
 from .sidebar import SidebarGrip
 from .tabs import CarryOverTab, CrashTab, ModsTab, PacksTab
 from .theme import ThemeManager
-from .grid import ENTRY_ROLE, ICON_ROLE, InstanceGrid, default_folder_icon, default_instance_icon, icon_from_file
+from .grid import (ENTRY_ROLE, ICON_ROLE, InstanceGrid, default_folder_icon, default_instance_icon, icon_from_data,
+                   icon_from_file, icon_from_pixmap)
 from .widgets import BADGE_ROLE, ElidedLabel
 from .workers import Runner
 
@@ -49,6 +51,9 @@ class MainWindow(QMainWindow):
         self.ready_counts: dict[str, int] = {}
         self.runner = Runner(self.statusBar().showMessage, self._error)
         self.running: dict = {}  # instance id -> GameProcess (games Craftd started)
+        self.logos = None  # downloads web logos for linked modpacks (CurseForge), made when first needed
+        self._logo_timer = QTimer(self, singleShot=True, interval=300)  # logos arriving together: one refresh
+        self._logo_timer.timeout.connect(lambda: self.refresh_instances(select_id=self._current_id))
         self._game_timer = QTimer(self, interval=1000)
         self._game_timer.timeout.connect(self._check_games)
 
@@ -104,8 +109,9 @@ class MainWindow(QMainWindow):
         import_btn.clicked.connect(self.import_from)
         side = QVBoxLayout(sidebar)
         side.setContentsMargins(12, 12, 12, 12)
-        settings_btn = QPushButton("⚙  Settings")
+        self.settings_btn = settings_btn = QPushButton(" Settings")
         settings_btn.clicked.connect(self.open_settings)
+        self._set_settings_icon()
         # who Craftd plays as: click to sign in or switch accounts (Settings → Accounts)
         self.account_btn = QPushButton()
         self.account_btn.setObjectName("AccountButton")
@@ -255,7 +261,7 @@ class MainWindow(QMainWindow):
                 item.setData(BADGE_ROLE, self.ready_counts.get(obj.id, 0))
                 item.setData(ICON_ROLE, self.instance_pixmap(obj, size))
                 item.setToolTip(f"{obj.name}\nMinecraft {obj.summary}" +
-                                (f" · {obj.launcher_label}" if obj.kind == "prism" else " · Craftd only"))
+                                (f" · {obj.launcher_label}" if obj.linked else " · Craftd only"))
             else:
                 item.setData(ICON_ROLE, icon_from_file(folders.icon_path(obj.icon), size) or default_folder_icon(size))
                 inside = sum(1 for i in obj.instances if i in by_id)
@@ -271,10 +277,32 @@ class MainWindow(QMainWindow):
         self._show(by_id.get(current))
 
     def instance_pixmap(self, inst: Instance, size: int):
-        """A custom icon picked in Craftd, else the instance's Prism/MultiMC icon, else a grass block."""
+        """A custom icon picked in Craftd, else the picture its own launcher shows (Prism/MultiMC's icon, the
+        Modrinth App's or CurseForge's modpack logo, the Minecraft Launcher's own picture), else a grass block."""
         from ..folders import launcher_icon
         custom = self.app.folders.icon_path(self.app.folders.instance_icons.get(inst.id, ""))
-        return icon_from_file(custom, size) or icon_from_file(launcher_icon(inst), size) or default_instance_icon(size)
+        return (icon_from_file(custom, size) or icon_from_file(launcher_icon(inst), size)
+                or self._linked_icon(inst, size) or default_instance_icon(size))
+
+    def _linked_icon(self, inst: Instance, size: int):
+        """The picture an external instance's launcher shows: a file, a data: URI, or a logo on the web (fetched
+        in the background and kept in Craftd's cache, so it's there offline too)."""
+        import base64
+        icon = getattr(inst, "icon", "")
+        if not icon:
+            return None
+        if icon.startswith("data:image/"):
+            try:
+                return icon_from_data(base64.b64decode(icon.split(",", 1)[1]), size)
+            except (ValueError, IndexError):
+                return None
+        if icon.startswith(("https://", "http://")):
+            if self.logos is None:
+                from .browser import IconLoader
+                self.logos = IconLoader(self.app.home / "cache" / "logos", getattr(self.app.client, "session", None))
+                self.logos.loaded.connect(lambda _url: self._logo_timer.start())
+            return icon_from_pixmap(self.logos.get(icon), size)  # None until it arrives; then a refresh shows it
+        return icon_from_file(Path(icon), size)
 
     def current(self) -> Instance | None:
         return next((i for i in self.instances if i.id == self._current_id), None)
@@ -386,9 +414,9 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(1 if inst else 0)
         if inst:
             self.title.setText(inst.name)
-            kind = f"Linked {inst.launcher_label} instance" if inst.kind == "prism" else "Craftd instance"
+            kind = f"Linked {inst.launcher_label} instance" if inst.linked else "Craftd instance"
             self.subtitle.setText(f"Minecraft {inst.game_version} · {inst.loader_text} · {kind} · {inst.game_dir}")
-            self.remove_btn.setText("Unlink" if inst.kind == "prism" else "Delete")
+            self.remove_btn.setText("Unlink" if inst.linked else "Delete")
         self._update_launch_button()
         self.mods_tab.set_instance(inst)
         self.packs_tab.set_instance(inst)
@@ -527,8 +555,18 @@ class MainWindow(QMainWindow):
             return
         if dialog.choice == "mrpack":
             self.import_mrpack()
+        elif dialog.choice in EXTERNAL:
+            self.import_external(dialog.choice)
         else:
             self.import_prism(dialog.choice)
+
+    def import_external(self, launcher: str) -> None:
+        """The Minecraft Launcher, the Modrinth App or CurseForge."""
+        dialog = ImportExternalDialog(self.app, self, launcher=launcher)
+        if dialog.exec() and dialog.linked:
+            self.refresh_instances(select_id=dialog.linked[-1].id)
+            self.statusBar().showMessage(f"Linked {len(dialog.linked)} {dialog.launcher_name} instance(s)")
+        self.update_import_notice()
 
     def import_prism(self, launcher: str = "prism") -> None:
         dialog = ImportPrismDialog(self.app, self, launcher=launcher)
@@ -557,12 +595,24 @@ class MainWindow(QMainWindow):
             return
         name = dialog.values()
 
-        def done(inst):
+        app = self.app
+
+        def work(progress):
+            inst = mrpack.install(app.manager, app.client, Path(path), name or None, progress)
+            progress("Getting the modpack's logo…")
+            return inst, mrpack.find_logo(app.client, Path(path), app.home / "cache" / "logos")
+
+        def done(result):
+            inst, logo = result
+            if logo:
+                try:
+                    app.folders.set_instance_icon(inst.id, logo)
+                except OSError:
+                    pass
             self.refresh_instances(select_id=inst.id)
             self.statusBar().showMessage(f"Installed {inst.name}. Press ▶ Launch to play.", 15000)
 
-        self.runner.run(lambda p: mrpack.install(self.app.manager, self.app.client, Path(path), name or None, p),
-                        on_done=done, on_error=lambda msg: self._error(f"Couldn't install the modpack: {msg}"))
+        self.runner.run(work, on_done=done, on_error=lambda msg: self._error(f"Couldn't install the modpack: {msg}"))
 
     def browse_modpacks(self) -> None:
         from .modpacks import ModpacksDialog
@@ -608,7 +658,7 @@ class MainWindow(QMainWindow):
         if here:
             move.addAction("Out of the Folder", lambda: self.move_to_folder(inst.id, None))
         menu.addSeparator()
-        if inst.kind != "prism":
+        if not inst.linked:
             places = available(self.app.settings)
             for key, label in LAUNCHERS.items():
                 action = menu.addAction(f"Move to {label}…", lambda k=key: self.move_to_launcher(k))
@@ -616,7 +666,8 @@ class MainWindow(QMainWindow):
             menu.addSeparator()
         else:
             menu.addAction("Unlink from Craftd", self.unlink_instance)
-        menu.addAction("Delete…", self.delete_instance)
+        if inst.kind != "external":  # those are deleted in their own launcher, which keeps records of them
+            menu.addAction("Delete…", self.delete_instance)
         return menu
 
     def _instance_menu(self, pos) -> None:
@@ -677,7 +728,9 @@ class MainWindow(QMainWindow):
         inst = self.current()
         if not inst:
             return
-        name, ok = QInputDialog.getText(self, "Copy Instance", "Name of the copy:", QLineEdit.EchoMode.Normal,
+        prompt = ("Name of the copy:" if inst.kind != "external" else
+                  f"Name of the copy (a Craftd instance; {inst.launcher_label} keeps the original):")
+        name, ok = QInputDialog.getText(self, "Copy Instance", prompt, QLineEdit.EchoMode.Normal,
                                         f"{inst.name} (Copy)")
         if not ok or not name.strip():
             return
@@ -699,7 +752,7 @@ class MainWindow(QMainWindow):
 
     def move_to_launcher(self, launcher: str) -> None:
         inst = self.current()
-        if not inst or inst.kind == "prism":
+        if not inst or inst.linked:
             return
         label = LAUNCHERS[launcher]
         if QMessageBox.question(
@@ -731,7 +784,8 @@ class MainWindow(QMainWindow):
 
     # ---- other launchers ----------------------------------------------------------------------------------
     def unimported(self) -> dict[str, list[str]]:
-        """Prism/MultiMC instance folders that aren't in Craftd yet, per launcher."""
+        """Instances in other launchers that aren't in Craftd yet, per launcher (ones Craftd can't play left out).
+        Prism/MultiMC ones by folder; the others as launcher:folder:key."""
         out: dict[str, list[str]] = {}
         for key, folder in available(self.app.settings).items():
             try:
@@ -740,6 +794,16 @@ class MainWindow(QMainWindow):
                 continue
             if found:
                 out[key] = [str(path.resolve()) for path, _info in found]
+        for key in EXTERNAL:
+            folder = external_folder(self.app.settings, key)
+            if not folder:
+                continue
+            try:
+                found = [f for f in self.app.manager.discover_external(key, folder) if not f.problem]
+            except (OSError, ValueError):
+                continue
+            if found:
+                out[key] = [f"{key}:{f.source}:{f.key}" for f in found]
         return out
 
     def update_import_notice(self) -> None:
@@ -753,9 +817,11 @@ class MainWindow(QMainWindow):
         if not fresh:
             self.import_notice.hide()
             return
-        parts = [f"{len(v)} {'instance' if len(v) == 1 else 'instances'} in {LAUNCHERS[k]}" for k, v in fresh.items()]
+        parts = [f"{len(v)} {'instance' if len(v) == 1 else 'instances'} in {LAUNCHER_LABELS[k]}"
+                 for k, v in fresh.items()]
         total = sum(len(v) for v in fresh.values())
-        self.import_label.setText(f"Found {' and '.join(parts)} that {'isn' if total == 1 else 'aren'}'t in Craftd "
+        listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+        self.import_label.setText(f"Found {listed} that {'isn' if total == 1 else 'aren'}'t in Craftd "
                                   "yet. Import from brings them over: they stay where they are, and both launchers "
                                   "can use them.")
         self.import_notice.show()
@@ -802,7 +868,7 @@ class MainWindow(QMainWindow):
         inst = self.current()
         if not inst:
             return
-        if inst.kind == "prism":
+        if inst.linked:
             self.unlink_instance()
         else:
             self.delete_instance()
@@ -873,9 +939,19 @@ class MainWindow(QMainWindow):
                 pass
             self.statusBar().showMessage(f"Sidebar moved to the {side}. Drag the stone again to move it back.", 6000)
 
+    def _set_settings_icon(self) -> None:
+        """Mahir's gear, one art pixel per font pixel: 2× normally, 3× with Large text (1× with a system font)."""
+        from . import pixelart, theme
+        scale = max(1, round(theme.px("button") / 9)) if theme.is_pixel() else 1
+        pm = pixelart.gear(scale, self.devicePixelRatioF())
+        self.settings_btn.setIcon(QIcon(pm))
+        self.settings_btn.setIconSize(pm.deviceIndependentSize().toSize())
+
     def _retheme(self) -> None:
         self._set_brand_logo()  # 32px, or 48px with Large text
+        self._set_settings_icon()
         self.mods_tab.retheme()
+        self.packs_tab.retheme()
         self.carry_tab.retheme()
         self.list.doItemsLayout()
         self.list.viewport().update()

@@ -53,6 +53,15 @@ class LocalMod:
     def on_modrinth(self) -> bool:
         return self.project_id is not None
 
+    def locate(self) -> None:
+        """If the jar was turned on/off since this was scanned, point at where the file is now."""
+        if self.path.exists():
+            return
+        for name in (self.base_name, self.base_name + ".disabled"):
+            if self.path.with_name(name).exists():
+                self.path, self.enabled = self.path.with_name(name), not name.endswith(".disabled")
+                return
+
 
 def sha1_file(path: Path) -> str:
     h = hashlib.sha1()
@@ -151,7 +160,12 @@ class ModScanner:
     def scan_many(self, instances: list[Instance]) -> dict[str, list[LocalMod]]:
         files: dict[str, list[tuple[Path, str]]] = {}
         for inst in instances:
-            files[inst.id] = [(p, sha1_file(p)) for p in mod_files(inst.mods_dir)]
+            files[inst.id] = []
+            for p in mod_files(inst.mods_dir):
+                try:
+                    files[inst.id].append((p, sha1_file(p)))
+                except FileNotFoundError:
+                    continue  # renamed (turned on/off) or deleted while we were looking: the next scan sees it
 
         all_hashes = {h for entries in files.values() for _, h in entries}
         self._identify(all_hashes)
