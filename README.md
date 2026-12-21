@@ -48,7 +48,7 @@ py -m venv .venv
 ```
 ✅ *Checkpoint:* ends with `Successfully installed ...`, no red `ERROR`.
 
-**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `223 passed`.
+**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `425 passed`.
 
 **5. Start Craftd:** `.venv\Scripts\python -m craftd` — afterwards just double-click `Craftd.bat`.
 If SmartScreen warns, click **More info → Run anyway**.
@@ -102,7 +102,7 @@ pip install -r requirements.txt
 ```bash
 pytest -q
 ```
-✅ *Checkpoint:* `223 passed`. The tests use a fake Modrinth, Mojang and Microsoft/Xbox/Minecraft servers, so they don't need internet.
+✅ *Checkpoint:* `425 passed`. The tests use a fake Modrinth, Mojang and Microsoft/Xbox/Minecraft servers, so they don't need internet.
 
 **5. Start Craftd**
 ```bash
@@ -235,7 +235,7 @@ range) to **Remove** them together. Right-click a pack for **Show in Folder**. U
 Click **Browse Modpacks** in the sidebar to search Modrinth's modpacks (filter by loader and Minecraft version, sort
 by downloads, follows, updates). Pick a version and a name, then **Install**: Craftd downloads the pack, every mod in
 it (each checked against its SHA-1), and its settings into a new Craftd instance, ready to launch, with the pack's
-logo as its icon. Packs for every loader (Fabric, Quilt, NeoForge, Forge) are listed.
+logo as its icon. A window shows the progress (with Cancel, which removes the half-installed instance). Packs for every loader (Fabric, Quilt, NeoForge, Forge) are listed.
 
 ## Sharing an instance
 
@@ -289,6 +289,7 @@ aren't in Craftd yet, a note at the top says so ("Found 8 instances in Prism and
 - For Prism/MultiMC instances, Craftd edits the launcher's own `mmc-pack.json` (the file it changes when you edit
   an instance there) and saves a backup next to it first (`mmc-pack.json.craftd-backup-<date>`). Close
   Prism/MultiMC before saving: Craftd checks and asks, since an open launcher can overwrite the change.
+- Changing the Minecraft version backs up the instance's worlds first (see below).
 - Mods aren't touched. Switching between loader families (e.g. Fabric → NeoForge) or Minecraft versions shows a
   warning first; afterwards, the compatibility check marks mods that won't load, and Carry Over or **Check for
   Updates** gets the right builds.
@@ -310,6 +311,40 @@ If sign-in can't finish, Craftd says why: e.g. the account has no Xbox profile y
 Microsoft Family group, or it doesn't own Minecraft: Java Edition.
 
 Craftd uses this account to launch Minecraft (see Launching Minecraft below).
+
+## Skins
+
+**Settings → Skins** shows the skin you wear in 3D (drag to spin it), with your cape. The **Cape** list changes
+your cape right away (only capes your account owns; nobody can upload one).
+
+The **Library** keeps skins in Craftd's data folder:
+- **Add** → From a File… (64×64 or old 64×32 PNG) · From a Player… (anyone's skin, by name) · From the Minecraft
+  Launcher (the skins saved in its Skins tab)
+- **Save to Library** keeps the one you're wearing now
+- **Use** makes the selected skin yours, with its arm width (Classic or Slim). It shows in game the next time you join
+  a world
+- **More** or right-click → Rename, Duplicate, Export PNG…, Delete
+
+**New Skin…** or **Edit…** opens the editor: paint the skin's flat layout and watch it on the 3D model beside it.
+
+| Key | Tool |
+|---|---|
+| B | Pencil |
+| E | Eraser |
+| G | Fill (stays inside one face) |
+| I or right-click | Pick a color |
+| S | Shade (left-click darker, right-click or Shift+click lighter) |
+| M | Mirror: paint left and right together |
+| Ctrl+Z / Ctrl+Y | Undo / Redo |
+
+You can also paint straight on the model: **left-click** paints, **right-drag** turns it, a right-click picks a
+color, **scroll** zooms and **middle-drag** moves it (**Reset View** puts it back). The pixel under the mouse is
+outlined on both views. Like Skindex, the model is a see-through wireframe while you edit, so even a blank skin
+shows the whole body. **Swap Views** puts the model in the big middle area instead of the flat skin.
+
+Choose **Body** or **Outer layer** to paint the hat, jacket, sleeves and pants. While you paint the body, the outer
+layer is see-through on the model, so you can reach the head under a hat. Steve and Alex come from Minecraft's
+own files, so download any version in Craftd first to start from them. **Save && Use** saves and puts it on.
 
 ## Game files
 
@@ -347,11 +382,92 @@ time, sign in under **Settings → Accounts**. Craftd then:
 
 The Launch window shows one bar from 0 to 100% and closes when the game starts. While it runs, the button says
 **⏹ Stop** (quitting from the game's menu is safer). Craftd can be closed: the game keeps going. If Minecraft closes
-with an error, Craftd says so, shows the end of the game log, and offers **Open Crash Help** and **Open Game Log**.
-Game logs are in Craftd's data folder under `logs` (your access token is never written to them).
+with an error, Craftd says so, shows the end of the game log, and offers **Open Crash Help** and **Open Game Log**
+(both in the **Logs** tab). Game logs are in Craftd's data folder under `logs` (your access token is never written to
+them).
 
 **Settings → Java** picks Automatic (recommended) or your own Java, and extra Java arguments. **Settings → Memory**
 sets the most memory Minecraft may use (4 GB by default) and shows how much your computer has.
+
+### The game log
+
+The **Logs** tab has two views: **Game Log** and **Crash Help**. The Game Log shows what Minecraft prints, live while
+it runs (turned from Minecraft's log4j XML into readable lines), with warnings in amber and errors (and their stack
+traces) in red. Long lines wrap to the window. It opens by itself when a game starts (Settings → General → Launching
+turns that off). Search it, show **Only Problems**, copy it,
+or open the file. The list at the top switches between Craftd's last launch and Minecraft's own `latest.log` and older
+logs in the instance's `logs` folder.
+
+### Instance Settings, Launch As and joining a world
+
+**⚙** next to Launch (or right-click → **Instance Settings…**) sets this instance's own:
+
+| Section | What it does |
+|---|---|
+| Java | Its own Java and Java arguments, instead of Settings → Java |
+| Memory | Its own maximum and minimum memory |
+| Game window | The size Minecraft opens at (default: Minecraft's own) |
+| Commands | Before launch (Minecraft waits; a failure stops the launch) and after it closes. `$INST_NAME`, `$INST_DIR`, `$INST_MC_DIR`, `$INST_JAVA`, `$INST_MC_VERSION`, and `$INST_EXIT_CODE` after it closes; their output goes in the game log |
+| Account | Who this instance plays as |
+| When it starts, open | The title screen, a world or a server |
+
+Each of the first four has **Use Craftd's settings**, like Prism's overrides. Linked Prism/MultiMC instances start with
+Prism's overrides (Craftd keeps its own copy). With more than one account, right-click → **Launch As** plays as
+someone else just once. In the Worlds tab, **▶ Play** starts the instance straight into a world (Minecraft 1.20 and
+newer) and **▶ Join** straight into a server (any version).
+
+## Layouts
+
+**Settings → Layout** picks how the window is arranged. Everything works the same in each; only where things are
+changes.
+
+| Layout | What it's like |
+|---|---|
+| **Craftd** | The sidebar with your instances; the selected one's details and tabs beside it |
+| **Classic** | Like MultiMC and Prism: a toolbar on top, a big grid of instances with search, and a side panel with Launch, Edit Instance…, Instance Settings…, Carry Over…, Game Log, Crash Help and the rest. Edit Instance… opens the tabs in their own window |
+| **Rail** | Like the Modrinth App: an icon rail, instances as cards (▶ to play; filters, search and sort), each instance on its own page, and Browse Modpacks and Skins as pages |
+
+**Fine-tune:** which side the sidebar / side panel / rail is on (each layout remembers its own), the size of the
+instance tiles (Small, Medium, Large), the status bar, and names under the rail icons.
+
+## Playtime and shortcuts
+
+Craftd keeps track of how long you play each instance and when you last played it, like Prism. The status bar
+shows the selected instance's playtime and your **Total playtime**. Instances linked from Prism or MultiMC
+include the time those launchers recorded. **Sort: Last played** (Classic and Rail) puts recent ones first, the
+**▶ Play Last** button (or Ctrl+L) starts the one you played last, and **Pin to Top** (right-click) keeps
+favorites first.
+
+| Keys | Does |
+|---|---|
+| Ctrl+N | New Instance |
+| Ctrl+F | Search (Classic and Rail) |
+| Ctrl+L | Play the instance you played last |
+| Ctrl+, | Settings |
+| Enter | Launch the selected instance (or open the selected folder) |
+| F2 | Rename it |
+| Delete | Delete or unlink it |
+| Esc | Back: out of a search, a folder, or an instance's page (Rail) |
+
+## Worlds, servers, screenshots and notes
+
+Each instance has a **Worlds** tab, a **Screenshots** tab and a **Notes** tab. They load the first time you open
+them.
+
+- **Worlds** shows every world with its game mode, the version it was last played in, when you last played it and
+  its size. **Back Up** zips it into the instance's `backups` folder, where Minecraft puts its own backups, and
+  **Backups…** lists them. **Restore** adds a backup back as a new "… (restored)" world, so it never overwrites
+  anything. **Copy…**, **Rename…** (keeps the folder) and **Delete…** (Recycle Bin) are there too.
+- **Before a version change:** Edit Instance backs up the instance's worlds before changing its Minecraft version
+  ("before 26.x"), keeping the newest 3 automatic backups per world. Opening a world in a newer version upgrades it
+  for good, so this is your way back. Settings → General → Worlds turns it off.
+- **Servers** (under the worlds) is the multiplayer list Minecraft shows: add, edit, remove and reorder servers,
+  and choose whether to accept their resource packs. Craftd keeps a `servers.dat_old` copy like Minecraft does.
+- **Screenshots:** thumbnails, newest first. Open, Copy Image, Show in Folder, Delete.
+- **Notes:** a notepad per instance that saves as you type.
+
+Renaming, deleting and server edits wait while that instance's game is running, since Minecraft would overwrite
+them.
 
 ## Settings
 
@@ -360,7 +476,10 @@ Click **⚙ Settings** at the bottom of the sidebar. Pages are listed on the lef
 | Page | What's there |
 |---|---|
 | **General** | Check the waitlist when Craftd starts · Prism's instances folder (for portable Prism or a moved folder) · MultiMC's instances folder · Open Craftd's data folder. Both folders are used by **Import from**, **+ New Instance** and modpacks |
-| **Appearance** | Match Windows (default; "Match system" on macOS), Light (styled after the block of iron) or Dark (the block of netherite) · Text size Default or Large (both preview instantly) · Sidebar on the Left or Right |
+| **Accounts** | Sign in, switch and remove accounts (see Accounts above) |
+| **Skins** | Your skin and cape, the skin library and the skin editor (see Skins above) |
+| **Appearance** | Match Windows (default; "Match system" on macOS), Light (styled after the block of iron) or Dark (the block of netherite) · Text size Default or Large (both preview instantly) |
+| **Layout** | Craftd, Classic or Rail (see Layouts above) · each one's side · tile size · status bar · names under the rail icons |
 | **Java** | Automatic (Mojang's Java for each version, recommended) or a Java you pick · the Javas Craftd has downloaded · extra Java arguments |
 | **Memory** | Maximum and minimum memory for Minecraft (4 GB / 512 MB by default), with how much this computer has |
 | **Mods** | Stable builds first (recommended) or newest even if beta · Install required dependencies automatically · Hide installed mods in **Add from Modrinth** |
@@ -398,14 +517,14 @@ whole-number sizes so every pixel stays sharp. After editing the logo, rebuild t
   (**Show Problems** lists each one with what to do), and the affected mods are marked ⚠ in red.
 - **Picks a build that fits:** when Craftd downloads a mod whose file says it won't run on your loader version, it
   tries other builds of the same mod (stable first) and installs one that fits, then tells you which it picked.
-- **Crash Help tab:** reads the newest crash report (or `latest.log` when Fabric/NeoForge refused to start) and explains
+- **Crash Help (Logs tab):** reads the newest crash report (or `latest.log` when Fabric/NeoForge refused to start) and explains
   it: mods that conflict, missing or wrong-version dependencies, mods built for another loader version (failed mixin
-  hooks), out of memory, wrong Java. A ● on the tab means there's a crash you haven't looked at.
+  hooks), out of memory, wrong Java. A ● on the Logs tab means there's a crash you haven't looked at.
 - **Waitlisted:** mods already on the waitlist show as *Waitlisted* in Carry Over instead of being offered again.
 - **Log file:** Craftd writes what it does, and any error, to `craftd.log` in its data folder (1 MB, plus two older
   copies). **Settings → About → Open Log Folder** opens it.
 
-Limits: mods that don't declare their rules (Sodium 0.9.2 didn't) can't be checked ahead of time. The Crash Help tab
+Limits: mods that don't declare their rules (Sodium 0.9.2 didn't) can't be checked ahead of time. Crash Help
 explains those after the fact.
 
 ## How detection works
@@ -430,7 +549,10 @@ craftd/
   instances.py    Linked Prism/MultiMC instances (+ Craftd-only ones from before 1.1): rename, copy, delete, move
   launchers.py    Prism/MultiMC on disk: each launcher's game-folder rule, creating instances inside them
   mrpack.py       Modrinth modpacks (.mrpack): installing, and Share Instance
-  worlds.py       Worlds for Carry Over: reads level.dat (NBT), same-or-newer rule, copying
+  nbt.py          Minecraft's NBT format: reads and writes level.dat and servers.dat exactly
+  worlds.py       Worlds: details from level.dat, rename, copy, backups and restore; Carry Over's same-or-newer rule
+  servers.py      The multiplayer server list (servers.dat)
+  screenshots.py  An instance's screenshots
   log.py          craftd.log
   auth.py         Microsoft sign-in: device code → Xbox Live → XSTS → Minecraft token and profile
   accounts.py     Saved accounts (accounts.json; tokens encrypted with Windows DPAPI)
@@ -438,7 +560,11 @@ craftd/
   java.py         Java runtimes from Mojang (the official launcher's), per Minecraft version
   modloader.py    Fabric and Quilt for launching: their official profiles and Maven libraries
   forge.py        NeoForge and Forge for launching: their official installers, run once per build
-  launch.py       Launching: the command line from the version JSON, natives, the running game
+  skins.py        Skins: the library (skins/), Mojang's skin and cape service, Steve/Alex from the game
+  activity.py     Playtime, last played, pins and notes (activity.json)
+  launch.py       Launching: the command line from the version JSON, natives, Quick Play, commands, the running game
+  instance_settings.py  Each instance's own Java, memory, window, commands, account, world/server (instance-settings.json)
+  gamelog.py      The game log: which logs an instance has, reading them live, warning/error levels
   folders.py      Sidebar folders and custom icons (folders.json, icons/)
   mods.py         Mod folder scanning, jar fingerprinting, the hash cache, jar metadata
   installer.py    Install with dependencies, update, remove, enable/disable
@@ -451,10 +577,14 @@ craftd/
   cli.py          Command line
   settings.py     Saved preferences (the Settings pages)
   fonts/          Monocraft (SIL OFL) + Craftd's pixel symbols font
-  assets/         Craftd's official logo (16×16) and the icons built from it (.png, .ico)
+  assets/         Craftd's official logo (16×16) and the icons built from it (.png, .ico); ui/ small interface art;
+                  rail/ Mahir's rail icons
   gui/            PySide6 window, tabs, dialogs, theme (palettes + type scale), sidebar rows, workers;
-                  modlist.py is the Mods list, pixelart.py the switch, trash can and gear art
-tests/            Fake Modrinth + fake sign-in servers + 285 tests (engine and GUI)
+                  modlist.py is the Mods list, pixelart.py the switch, trash can and gear art;
+                  skinview.py the 3D skin model, skinpage.py and skineditor.py the Skins page and editor;
+                  layouts.py the Craftd, Classic and Rail layouts; worldtabs.py the Worlds, Screenshots and Notes tabs;
+                  logtab.py the Logs tab; instsettings.py Instance Settings
+tests/            Fake Modrinth + fake sign-in servers + 425 tests (engine and GUI)
 ```
 Craftd's data (instances list, settings, cache, waitlists) lives in `%APPDATA%\Craftd` on Windows and
 `~/Library/Application Support/Craftd` on macOS. Set `CRAFTD_HOME` to use a different folder.
@@ -474,6 +604,12 @@ point); `tools/make_icon.py` and `tools/make_pixel_extras.py` rebuild the icons 
 - ✅ A new mod list: select boxes, on/off switches and a trash can on every row (1.3.3)
 - ✅ Crash Help points at Craftd's own settings; Packs & Shaders get the new list (1.3.4)
 - ✅ Import from the Minecraft Launcher, the Modrinth App and CurseForge (1.4.0)
+- ✅ Skins: a skin library, capes and a skin editor with a 3D preview (1.5.0)
+- ✅ Painting skins straight on the 3D model (1.5.1); a see-through wireframe like Skindex (1.5.2)
+- ✅ Layouts: Craftd, Classic (like MultiMC/Prism) and Rail (like the Modrinth App) (1.6.0)
+- ✅ Playtime, Play Last, pins and keyboard shortcuts (1.6.1)
+- ✅ Worlds with backups, servers, screenshots and notes (1.6.2)
+- ✅ The game log, Instance Settings, Launch As, and playing a world or server straight away (1.6.3)
 - Update notifications for new Craftd versions
 
 **Later**

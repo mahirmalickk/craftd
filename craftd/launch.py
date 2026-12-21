@@ -8,6 +8,9 @@
 5. Java starts in the instance's game folder. Its output goes to a log file, so the game keeps running
    (and never blocks on a full pipe) even if Craftd is closed.
 
+1.6.3: each instance can have its own Java, memory, window size and commands (instance_settings.py), play as a
+chosen account, and open a world or a server straight away (Minecraft's Quick Play; --server for older versions).
+
 Vanilla (1.3.0), Fabric and Quilt (1.3.1: their profile is merged on top, see modloader.py), NeoForge and
 Forge (1.3.2: their official installer runs once, then its version JSON is merged on top, see forge.py).
 """
@@ -83,6 +86,106 @@ class LaunchPlan:
     log_path: Path
     account_name: str
     env: dict = field(default_factory=dict)
+    notes: list = field(default_factory=list)  # things to tell the user (e.g. "can't open a world directly")
+    pre_output: str = ""  # what the pre-launch command printed, for the top of the game log
+    post_exit: str = ""  # the command to run after the game closes
+    command_env: dict = field(default_factory=dict)  # $INST_NAME and friends, for the commands
+    joining: tuple | None = None  # ("world", folder) / ("server", address) it opens at launch
+
+
+def game_log_path(home: Path, inst: Instance) -> Path:
+    """Where Craftd writes an instance's game log (the newest launch; each launch starts it again)."""
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", inst.name).strip("-") or "instance"
+    return Path(home) / "logs" / f"game-{safe}.log"
+
+
+# ---- joining a world or a server at launch ---------------------------------------------------------------------
+def quick_play_support(details: dict) -> set[str]:
+    """Which of "world" and "server" this version can open straight from the command line (Quick Play, 1.20+)."""
+    out = set()
+    for entry in ((details.get("arguments") or {}).get("game") or []):
+        if isinstance(entry, dict):
+            for rule in entry.get("rules") or []:
+                wanted = rule.get("features") or {}
+                if wanted.get("is_quick_play_singleplayer"):
+                    out.add("world")
+                if wanted.get("is_quick_play_multiplayer"):
+                    out.add("server")
+    return out
+
+
+def split_address(address: str) -> tuple[str, str]:
+    """"play.example.net:25566" → ("play.example.net", "25566"); no port → 25565. [IPv6]:port works too."""
+    address = address.strip()
+    for prefix in ("minecraft://",):
+        if address.lower().startswith(prefix):
+            address = address[len(prefix):]
+    if address.startswith("["):
+        host, _, rest = address[1:].partition("]")
+        return host, rest.lstrip(":") or "25565"
+    if address.count(":") == 1:
+        host, port = address.split(":")
+        return host, port or "25565"
+    return address, "25565"
+
+
+# ---- the instance's commands ----------------------------------------------------------------------------------
+def command_variables(inst: Instance, java: Path | None, version: str) -> dict[str, str]:
+    """Prism's names, so commands written for Prism work here too."""
+    return {"INST_NAME": inst.name, "INST_ID": inst.id, "INST_DIR": str(inst.root), "INST_MC_DIR": str(inst.game_dir),
+            "INST_JAVA": str(java or ""), "INST_MC_VERSION": version, "INST_LOADER": inst.loader}
+
+
+def _expand(command: str, variables: dict[str, str]) -> str:
+    """$INST_NAME / ${INST_NAME} / %INST_NAME% filled in by Craftd, so they work in any shell."""
+    for key, value in variables.items():
+        command = command.replace("${" + key + "}", value).replace("%" + key + "%", value)
+        command = re.sub(r"\$" + key + r"(?![A-Za-z0-9_])", lambda _m, v=value: v, command)
+    return command
+
+
+def run_command(command: str, cwd: Path, variables: dict[str, str], cancel: threading.Event | None = None,
+                timeout: float = 600) -> tuple[int, str]:
+    """Run one of the instance's commands in a shell; (exit code, what it printed). It's stopped after `timeout`
+    seconds or when cancelled (code -1)."""
+    env = dict(os.environ)
+    env.update(variables)
+    kwargs = {"creationflags": 0x08000000} if sys.platform.startswith("win") else {}
+    cwd = cwd if cwd.is_dir() else Path.home()
+    try:
+        proc = subprocess.Popen(_expand(command, variables), shell=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs)
+    except OSError as exc:
+        return -1, f"Couldn't run it: {exc}"
+    chunks: list[bytes] = []
+    reader = threading.Thread(target=lambda: chunks.append(proc.stdout.read()), daemon=True)
+    reader.start()
+    deadline = time.time() + timeout
+    while proc.poll() is None:
+        if (cancel and cancel.is_set()) or time.time() > deadline:
+            proc.kill()
+            proc.wait()
+            reader.join(2)
+            why = "cancelled" if cancel and cancel.is_set() else f"still running after {int(timeout)} seconds"
+            return -1, b"".join(chunks).decode(errors="replace") + f"\n(Stopped: {why}.)"
+        time.sleep(0.05)
+    reader.join(5)
+    return proc.returncode, b"".join(chunks).decode(errors="replace")
+
+
+def run_post_exit(plan: LaunchPlan, code: int | None) -> int | None:
+    """After the game closes: the instance's after-exit command, its output added to the game log."""
+    if not plan.post_exit.strip():
+        return None
+    variables = dict(plan.command_env, INST_EXIT_CODE=str(code if code is not None else ""))
+    rc, output = run_command(plan.post_exit, plan.game_dir, variables)
+    try:
+        with open(plan.log_path, "a", encoding="utf-8", errors="replace") as f:
+            f.write(f"\n[Craftd] After-exit command: {plan.post_exit}\n{output.rstrip()}\n"
+                    f"[Craftd] It finished with exit code {rc}.\n")
+    except OSError:
+        pass
+    return rc
 
 
 # ---- building the command line -------------------------------------------------------------------------------
@@ -180,7 +283,10 @@ def prepare_assets(details: dict, games: GameFiles, game_dir: Path) -> Path:
 
 def build_command(details: dict, *, version: str, java: Path, game_dir: Path, games: GameFiles,
                   natives_dir: Path, account: Account, options: LaunchOptions, game_assets: Path | None = None,
-                  os_id: str | None = None, arch: str | None = None, os_ver: str | None = None) -> list[str]:
+                  os_id: str | None = None, arch: str | None = None, os_ver: str | None = None,
+                  join: tuple[str, str] | None = None) -> list[str]:
+    """The whole command line. join: ("world", save folder) or ("server", address) to open at launch; a world
+    needs Quick Play (1.20+, see quick_play_support), a server falls back to --server/--port."""
     os_id, arch = os_id or os_name(), arch or os_arch()
     os_ver = os_version() if os_ver is None else os_ver
     sep = ";" if os_id == "windows" else ":"
@@ -188,6 +294,16 @@ def build_command(details: dict, *, version: str, java: Path, game_dir: Path, ga
     asset_index = (details.get("assetIndex") or {}).get("id", "legacy")
     logging_info = ((details.get("logging") or {}).get("client") or {})
     features = {"has_custom_resolution": bool(options.width and options.height)}
+    quick = quick_play_support(details)
+    server_args: list[str] = []
+    if join and join[0] == "world" and "world" in quick:
+        features["is_quick_play_singleplayer"] = True
+    elif join and join[0] == "server":
+        if "server" in quick:
+            features["is_quick_play_multiplayer"] = True
+        else:  # before Quick Play
+            host, port = split_address(join[1])
+            server_args = ["--server", host, "--port", port]
     values = {
         "auth_player_name": account.name,
         "version_name": version,
@@ -211,6 +327,8 @@ def build_command(details: dict, *, version: str, java: Path, game_dir: Path, ga
         "library_directory": str(games.libraries_dir),
         "resolution_width": str(options.width),
         "resolution_height": str(options.height),
+        "quickPlaySingleplayer": join[1] if join and join[0] == "world" else "",
+        "quickPlayMultiplayer": join[1] if join and join[0] == "server" else "",
     }
     args = details.get("arguments")
     if args:  # 1.13 and newer
@@ -248,7 +366,7 @@ def build_command(details: dict, *, version: str, java: Path, game_dir: Path, ga
     main = details.get("mainClass")
     if not main:
         raise LaunchError(f"Minecraft {version}'s version file has no main class.")
-    return [str(java)] + jvm + [main] + game
+    return [str(java)] + jvm + [main] + game + server_args
 
 
 # ---- the running game -------------------------------------------------------------------------------------
@@ -287,11 +405,12 @@ class GameProcess:
             pass
 
     def tail(self, lines: int = 40) -> str:
+        from .gamelog import plain
         try:
             text = self.plan.log_path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return ""
-        return "\n".join(text.splitlines()[-lines:])
+        return "\n".join(plain(text).splitlines()[-lines:])  # readable lines, not log4j's XML
 
 
 class Launcher:
@@ -306,14 +425,31 @@ class Launcher:
     def java(self) -> JavaRuntimes:
         return self.app.java
 
-    def options(self) -> LaunchOptions:
+    def options(self, inst: Instance | None = None) -> LaunchOptions:
+        """Craftd's settings, with the instance's own where it has them (Instance Settings)."""
         s = self.app.settings
-        return LaunchOptions(max_memory_mb=s.max_memory_mb, min_memory_mb=min(s.min_memory_mb, s.max_memory_mb),
+        opts = LaunchOptions(max_memory_mb=s.max_memory_mb, min_memory_mb=min(s.min_memory_mb, s.max_memory_mb),
                              java_path=s.java_path, jvm_args=s.jvm_args)
+        own = self.app.instance_settings.get(inst) if inst is not None else None
+        if own:
+            if own.java:
+                opts.java_path, opts.jvm_args = own.java_path, own.jvm_args
+            if own.memory:
+                opts.max_memory_mb = own.max_memory_mb
+                opts.min_memory_mb = min(own.min_memory_mb, own.max_memory_mb)
+            if own.window:
+                opts.width, opts.height = own.width, own.height
+        return opts
 
-    def account(self, progress: Progress) -> Account:
+    def account(self, progress: Progress, uuid: str = "") -> Account:
+        """The account to play as: `uuid` (Launch As, or the instance's own), else the active one."""
         store = self.app.accounts
-        acc = store.active()
+        chosen = bool(uuid)
+        acc = store.get(uuid) if uuid else store.active()
+        if chosen and not acc:
+            raise LaunchError("The account picked for this instance isn't in Craftd anymore. Choose another in "
+                              "Instance Settings → Account, or add it again in Settings → Accounts.",
+                              needs_sign_in=True)
         if not acc:
             raise LaunchError("Sign in with your Microsoft account first: Settings → Accounts → Add Account.",
                               needs_sign_in=True)
@@ -332,12 +468,15 @@ class Launcher:
                 return acc
             raise LaunchError(str(exc)) from exc
         if fresh is not acc:
-            store.add(fresh, make_active=True)
+            store.add(fresh, make_active=store.active_uuid == acc.uuid)  # Launch As doesn't switch accounts
         return fresh
 
     def prepare(self, inst: Instance, progress: Progress = lambda _m: None,
-                cancel: threading.Event | None = None, step: Step | None = None) -> LaunchPlan:
-        """Everything before starting Java. step() reports 0..1000 across the whole thing."""
+                cancel: threading.Event | None = None, step: Step | None = None, account: str | None = None,
+                join: tuple[str, str] | None = None) -> LaunchPlan:
+        """Everything before starting Java. step() reports 0..1000 across the whole thing.
+        account: a uuid to play as this once (Launch As); join: a world/server to open this once. Otherwise the
+        instance's own settings decide."""
         why = can_launch(inst)
         if why:
             raise LaunchError(why)
@@ -346,14 +485,16 @@ class Launcher:
             (lambda lo, hi: None)
         if step:
             step(0, 1000)
-        account = self.account(progress)
+        own = self.app.instance_settings.get(inst)
+        account = self.account(progress, account if account is not None else own.account)
+        join = join or own.joining()
         progress(f"Checking Minecraft {version}'s files…")
         try:
             self.games.download(version, progress=progress, cancel=cancel, step=report(10, 500))
             details = self.games.version_details(version)
         except GameFilesError as exc:
             raise LaunchError(str(exc)) from exc
-        options = self.options()
+        options = self.options(inst)
         if options.java_path:
             java = Path(options.java_path).expanduser()
             if not java.is_file():
@@ -383,14 +524,40 @@ class Launcher:
         except (OSError, zipfile.BadZipFile) as exc:
             raise LaunchError(f"Couldn't unpack Minecraft's native libraries: {exc}") from exc
         game_assets = prepare_assets(details, self.games, game_dir)
+        notes = []
+        if join and join[0] == "world":
+            if not (game_dir / "saves" / join[1] / "level.dat").is_file():
+                notes.append(f"The world “{join[1]}” isn't in this instance anymore, so Minecraft opens at the title "
+                             "screen.")
+                join = None
+            elif "world" not in quick_play_support(details):
+                notes.append(f"Minecraft {version} can't open a world straight away (that came in 1.20), so it opens "
+                             "at the title screen.")
+                join = None
         command = build_command(details, version=version, java=java, game_dir=game_dir, games=self.games,
-                                natives_dir=natives, account=account, options=options, game_assets=game_assets)
-        logs = self.app.home / "logs"
-        logs.mkdir(parents=True, exist_ok=True)
-        safe = re.sub(r"[^A-Za-z0-9._-]+", "-", inst.name).strip("-") or "instance"
+                                natives_dir=natives, account=account, options=options, game_assets=game_assets,
+                                join=join)
+        log_path = game_log_path(self.app.home, inst)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        variables = command_variables(inst, java, version)
+        pre_output = ""
+        if own.commands and own.pre_launch.strip():
+            progress("Running the instance's before-launch command…")
+            code, output = run_command(own.pre_launch, game_dir, variables, cancel)
+            if cancel and cancel.is_set():
+                raise LaunchError("Cancelled.")
+            pre_output = (f"[Craftd] Before-launch command: {own.pre_launch}\n{output.rstrip()}\n"
+                          f"[Craftd] It finished with exit code {code}.\n\n")
+            if code != 0:
+                last = "\n".join(output.strip().splitlines()[-6:])
+                raise LaunchError(f"The instance's before-launch command failed (exit code {code}), so Minecraft "
+                                  f"didn't start. Change it in Instance Settings → Commands."
+                                  + (f"\n\n{last}" if last else ""))
         if step:
             step(1000, 1000)
-        return LaunchPlan(inst, version, java, command, game_dir, logs / f"game-{safe}.log", account.name)
+        return LaunchPlan(inst, version, java, command, game_dir, log_path, account.name, notes=notes,
+                          pre_output=pre_output, post_exit=own.post_exit if own.commands else "",
+                          command_env=variables, joining=join)
 
     def _with_loader(self, inst: Instance, details: dict, java: Path, progress: Progress, cancel, step) -> dict:
         """The instance's loader on top of Minecraft. Uses the instance's loader build; one that doesn't say
@@ -429,6 +596,8 @@ class Launcher:
         header = f"Craftd {__version__} starting Minecraft {plan.version} for {plan.inst.name} as {plan.account_name}\n"
         log_file.write(header.encode())
         log_file.write(("Command: " + " ".join(_redact(plan.command)) + "\n\n").encode(errors="replace"))
+        if plan.pre_output:
+            log_file.write(plan.pre_output.encode(errors="replace"))
         log_file.flush()
         kwargs = {}
         if sys.platform.startswith("win"):

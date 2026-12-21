@@ -174,7 +174,8 @@ def test_carry_over_worlds(qapp, app, fake, setup_262, boxes, monkeypatch):
     assert any("Worlds copied: My Survival" in b for b in boxes)
 
 
-def test_share_dialog_and_import_mrpack(qapp, app, fake, setup_262, mmc, boxes, tmp_path, monkeypatch):
+def test_share_dialog_and_import_mrpack(qapp, app, fake, setup_262, mmc, boxes, tmp_path, monkeypatch,
+                                       install_windows):
     setup_262.loader_version = "0.17.2"
     (setup_262.game_dir / "options.txt").write_text("fov:90")
     win = MainWindow(app)
@@ -202,7 +203,7 @@ def test_share_dialog_and_import_mrpack(qapp, app, fake, setup_262, mmc, boxes, 
     assert len(list(inst.mods_dir.iterdir())) == 5 and (inst.game_dir / "options.txt").read_text() == "fov:90"
 
 
-def test_browse_and_install_modpack(qapp, app, fake, setup_262, mmc, boxes, tmp_path):
+def test_browse_and_install_modpack(qapp, app, fake, setup_262, mmc, boxes, tmp_path, install_windows):
     from craftd import mrpack
     from craftd.gui.modpacks import ModpacksDialog
     setup_262.loader_version = "0.17.2"
@@ -223,6 +224,9 @@ def test_browse_and_install_modpack(qapp, app, fake, setup_262, mmc, boxes, tmp_
     settle(qapp, win)
     assert dlg.installed and dlg.installed.name == "Cozy" and dlg.installed.kind == "craftd"
     assert len(list(dlg.installed.mods_dir.iterdir())) == 5
+    window = install_windows[0]  # 1.4.0: the install shows its own window with a bar
+    assert window.heading.text() == "Installed Cozy" and window.bar.value() == window.bar.maximum() == 4
+    assert window.bar.format() == "4 of 4 files"
 
 
 def test_failures_go_to_the_log(qapp, app, boxes):

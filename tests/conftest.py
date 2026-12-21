@@ -72,3 +72,29 @@ def setup_262(app, fake):
         fake.place(fake.v[key], src.mods_dir)
     (src.mods_dir / "my-private-mod-1.0.jar").write_bytes(make_jar("privatemod", "My Private Mod", "1.0"))
     return src
+
+
+@pytest.fixture
+def install_windows(monkeypatch):
+    """ModpackInstallDialog.exec() without blocking: show it, wait for the install to finish, then press Done.
+    Each window is kept in the returned list."""
+    import time
+    from PySide6.QtWidgets import QApplication
+    from craftd.gui.dialogs import ModpackInstallDialog
+    seen = []
+
+    def run(self):
+        seen.append(self)
+        self.show()
+        end = time.time() + 20
+        while self.installed is None and self.bar.format() != "Stopped" and time.time() < end:
+            QApplication.processEvents()
+            time.sleep(0.01)
+        QApplication.processEvents()
+        if self.installed is not None:
+            self.accept()
+            return 1
+        return 0
+
+    monkeypatch.setattr(ModpackInstallDialog, "exec", run)
+    return seen

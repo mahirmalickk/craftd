@@ -44,6 +44,13 @@ class Craftd:
         self.launcher = Launcher(self)
         from .folders import FolderStore
         self.folders = FolderStore(self.home)
+        from .activity import Activity
+        self.activity = Activity(self.home)  # playtime, last played, pins (1.6.1)
+        from .instance_settings import InstanceSettingsStore
+        self.instance_settings = InstanceSettingsStore(self.home)  # each instance's own settings (1.6.3)
+        from .skins import SkinLibrary, SkinService
+        self.skins = SkinLibrary(self.home)  # the skin library (Settings → Skins)
+        self.skin_service = SkinService(self)  # your Minecraft skin and cape
         self.apply_settings()
 
     def apply_settings(self, settings: Settings | None = None) -> None:
@@ -118,6 +125,8 @@ class Craftd:
         version = inst.loader_version or self.default_loader_version(inst.loader, inst.game_version, launcher)
         new = self.manager.move_to_launcher(inst, launcher, parent, version)
         self.folders.rekey_instance(inst.id, new.id)  # keep its folder and custom icon
+        self.activity.rekey(inst.id, new.id)  # and its playtime and pin
+        self.instance_settings.rekey(inst.id, new.id)  # and its own settings
         return new
 
     # ---- storage ---------------------------------------------------------------------------------

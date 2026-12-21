@@ -280,6 +280,7 @@ class AccountsPanel(QWidget):
         if acc and QMessageBox.question(self, "Remove account", f"Sign {acc.name} out of Craftd?") \
                 == QMessageBox.StandardButton.Yes:
             self.app.accounts.remove(acc.uuid)
+            self.app.instance_settings.account_removed(acc.uuid)  # its instances go back to the active account
             self.app.skin_file(acc).unlink(missing_ok=True)
             self.reload()
             self.status.setText(f"Removed {acc.name}.")

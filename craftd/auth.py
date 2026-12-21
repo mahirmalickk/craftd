@@ -14,6 +14,7 @@ Tokens are never written to craftd.log.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -261,6 +262,74 @@ class MicrosoftAuth:
         if not fresh.refresh_token:  # Microsoft doesn't always send a new one: keep the old
             fresh.refresh_token = account.refresh_token
         return fresh
+
+    # ---- skins and capes (Mojang's official services) ------------------------------------------------
+    def _mc_json(self, resp, what: str) -> dict:
+        data = self._json(resp)
+        if resp.status_code == 401:
+            raise AuthError("Your sign-in ran out. Try again (Craftd signs in again on its own).", needs_sign_in=False)
+        if resp.status_code == 429:
+            raise AuthError("Minecraft says that's too many changes at once. Wait a minute, then try again.")
+        if resp.status_code not in (200, 204):
+            detail = data.get("errorMessage") or data.get("error") or resp.status_code
+            raise AuthError(f"Couldn't {what} ({detail}).")
+        return data
+
+    def upload_skin(self, mc_token: str, png: bytes, variant: str) -> dict:
+        """Make a skin PNG your skin. variant "classic" (4-pixel arms) or "slim" (3-pixel arms).
+        Returns the updated profile (skins and capes)."""
+        resp = self._send("POST", f"{MC_BASE}/minecraft/profile/skins", "Minecraft",
+                          headers={"Authorization": f"Bearer {mc_token}"},
+                          data={"variant": variant}, files={"file": ("skin.png", png, "image/png")})
+        return self._mc_json(resp, "change your skin")
+
+    def set_cape(self, mc_token: str, cape_id: str | None) -> dict:
+        """Show one of the capes your account owns, or none (cape_id None). Returns the updated profile."""
+        headers = {"Authorization": f"Bearer {mc_token}"}
+        if cape_id:
+            resp = self._send("PUT", f"{MC_BASE}/minecraft/profile/capes/active", "Minecraft", headers=headers,
+                              json={"capeId": cape_id})
+        else:
+            resp = self._send("DELETE", f"{MC_BASE}/minecraft/profile/capes/active", "Minecraft", headers=headers)
+        return self._mc_json(resp, "change your cape")
+
+    def player_skin(self, name: str) -> tuple[str, str, str]:
+        """Any player's skin by name: (their name, skin URL, "classic"/"slim"). Raises AuthError if there's none."""
+        import base64
+        import json as jsonlib
+        name = name.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,16}", name):
+            raise AuthError("Minecraft names are 1–16 letters, numbers or underscores.")
+        resp = self._send("GET", f"{MC_BASE}/minecraft/profile/lookup/name/{name}", "Minecraft")
+        if resp.status_code in (404, 204):
+            raise AuthError(f"There's no Minecraft player called {name}.")
+        data = self._json(resp)
+        if resp.status_code != 200 or not data.get("id"):
+            raise AuthError(f"Couldn't look up {name} ({resp.status_code}).")
+        resp = self._send("GET", f"https://sessionserver.mojang.com/session/minecraft/profile/{data['id']}",
+                          "Minecraft")
+        prof = self._json(resp)
+        textures = {}
+        for prop in prof.get("properties") or []:
+            if prop.get("name") == "textures":
+                try:
+                    textures = jsonlib.loads(base64.b64decode(prop.get("value", "")))
+                except ValueError:
+                    textures = {}
+        skin = (textures.get("textures") or {}).get("SKIN") or {}
+        if not skin.get("url"):
+            raise AuthError(f"{data.get('name', name)} uses the default skin, so there's nothing to copy.")
+        variant = "slim" if (skin.get("metadata") or {}).get("model") == "slim" else "classic"
+        return data.get("name", name), skin["url"], variant
+
+    def download_png(self, url: str) -> bytes:
+        try:
+            resp = self.session.request("GET", url, timeout=self.timeout)
+        except requests.RequestException as exc:
+            raise AuthError(f"Couldn't download the skin ({exc.__class__.__name__}).") from exc
+        if resp.status_code != 200 or not resp.content.startswith(b"\x89PNG"):
+            raise AuthError(f"Couldn't download the skin ({resp.status_code}).")
+        return resp.content
 
     def download_skin(self, url: str, dest: Path) -> Path | None:
         """The skin PNG, kept in the cache for the account list's face icons."""

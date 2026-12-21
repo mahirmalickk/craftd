@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QPalette
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QProxyStyle, QStyle
 
 from ..settings import Settings
 
@@ -90,6 +90,7 @@ def weight(kind: str = "demibold") -> QFont.Weight:
 
 
 LOGO_FILE = Path(__file__).resolve().parent.parent / "assets" / "craftd-logo-16.png"
+UI_ART = Path(__file__).resolve().parent.parent / "assets" / "ui"
 
 
 def logo_pixmap(size: int):
@@ -127,6 +128,11 @@ def is_pixel() -> bool:
 def color(role: str) -> str:
     """A color from the active palette, e.g. color('muted')."""
     return _current[role]
+
+
+def is_dark() -> bool:
+    """True while the Netherite (dark) palette is showing."""
+    return _current is PALETTES["dark"]
 
 
 def px(key: str) -> int:
@@ -178,7 +184,28 @@ QPushButton {{ background: {p['raised']}; border: 1px solid {p['border']}; borde
                padding: 6px 14px; font-size: {px('button')}; font-weight: 600; }}
 QPushButton:hover {{ background: {p['raised_hover']}; }}
 #Sidebar QPushButton {{ padding: 6px 6px; }}  /* full-width buttons: side padding only widens the window */
+/* 1.6.0 layouts: Classic's toolbar and side panel, Rail's rail and top bar */
+#Toolbar {{ background: {p['sidebar']}; border-bottom: 1px solid {p['border']}; }}
+#Toolbar QLabel {{ background: transparent; }}
+#SidePanel {{ background: {p['surface']}; }}
+#SidePanel QLabel {{ background: transparent; }}
+#SidePanel QPushButton {{ padding: 6px 6px; }}
+#Rail {{ background: {p['sidebar']}; }}
+#Rail QLabel {{ background: transparent; }}
+#TopBar {{ background: {p['sidebar']}; border-bottom: 1px solid {p['border']}; }}
+#TopBar QLabel {{ background: transparent; color: {p['muted']}; }}
+QToolButton#RailButton {{ background: transparent; border: 1px solid transparent; border-radius: 10px; padding: 5px;
+    color: {p['muted']}; font-size: {px('small')}; }}
+QToolButton#RailButton:hover {{ background: {p['hover']}; }}
+QToolButton#RailButton:checked {{ background: {p['selected']}; border-color: {p['accent']}; color: {p['text']}; }}
+QPushButton#Crumb {{ background: transparent; border: none; padding: 0px; color: {p['muted']}; }}
+QPushButton#Crumb:hover {{ color: {p['accent']}; text-decoration: underline; }}
+QPushButton#Chip {{ padding: 4px 12px; }}
+#LayoutCard {{ background: {p['surface']}; border: 2px solid {p['border']}; border-radius: 12px; }}
+#LayoutCard[chosen="true"] {{ background: {p['selected']}; border-color: {p['accent']}; }}
+#LayoutCard QLabel, #LayoutCard QRadioButton {{ background: transparent; }}
 QPushButton:disabled {{ color: {p['faint']}; }}
+QPushButton:checked {{ background: {p['accent']}; border-color: {p['accent']}; color: {p['on_accent']}; }}
 QPushButton[primary="true"] {{ background: {p['accent']}; border-color: {p['accent']}; color: {p['on_accent']}; }}
 QPushButton[primary="true"]:hover {{ background: {p['accent_hover']}; border-color: {p['accent_hover']}; }}
 QPushButton[primary="true"]:disabled {{ background: {p['raised']}; border-color: {p['border']}; color: {p['faint']}; }}
@@ -196,11 +223,14 @@ QHeaderView::section {{ background: {p['header']}; color: {p['muted']}; border: 
                         border-bottom: 1px solid {p['border']}; padding: 7px 6px;
                         font-size: {px('caption')}; font-weight: 700; letter-spacing: 0.6px; }}
 QTabWidget::pane {{ border: none; }}
-QTabBar::tab {{ background: transparent; padding: 8px 16px; color: {p['muted']}; font-weight: 600;
+QTabBar::tab {{ background: transparent; padding: 8px 9px; color: {p['muted']}; font-weight: 600;
                 border-bottom: 2px solid transparent; }}
 QTabBar::tab:selected {{ color: {p['text']}; border-bottom: 2px solid {p['accent']}; }}
 QTabBar::tab:hover:!selected {{ color: {p['text']}; }}
 QStatusBar {{ background: {p['sidebar']}; color: {p['muted']}; font-size: {px('small')}; }}
+QStatusBar QLabel {{ background: transparent; }}  /* the playtime sits on the bar's own color */
+QStatusBar::item {{ border: none; }}
+QStatusBar QSizeGrip {{ background: transparent; }}
 QSplitter::handle {{ background: {p['border']}; width: 1px; }}
 QScrollBar:vertical {{ background: {p['scroll_track']}; width: 12px; margin: 0; border-radius: 6px; }}
 QScrollBar:horizontal {{ background: {p['scroll_track']}; height: 12px; margin: 0; border-radius: 6px; }}
@@ -242,7 +272,7 @@ QMenu::separator {{ height: 1px; background: {p['border']}; margin: 5px 8px; }}
 #QueueBar QLabel, #QueueBar QWidget#FlowRow {{ background: transparent; }}
 QProgressBar {{ background: {p['input']}; border: 1px solid {p['border']}; border-radius: 6px; min-height: 26px;
                color: {p['text']}; text-align: center; }}
-QProgressBar::chunk {{ background: {p['accent']}; border-radius: 5px; }}
+QProgressBar::chunk {{ background: {p['switch_on']}; border-radius: 5px; }}  /* readable text in both themes */
 QTabBar#KindTabs::tab {{ padding: 6px 14px; }}
 QListWidget#SettingsNav {{ background: {p['sidebar']}; border: 1px solid {p['border']}; border-radius: 10px;
                          padding: 6px; }}
@@ -355,3 +385,37 @@ class ThemeManager(QObject):
             new = self.resolved_mode()
             if new != self.mode:
                 self.apply()
+
+
+class CraftdStyle(QProxyStyle):
+    """Fusion, minus the always-on underlines under keyboard-shortcut letters.
+
+    Qt's own windows (the color picker, file dialogs) mark letters like the H in "Hue" as Alt shortcuts, and
+    Fusion underlines them all the time. Windows only shows them when you hold Alt; the shortcuts still work."""
+
+    def __init__(self):
+        super().__init__("Fusion")
+
+    def styleHint(self, hint, option=None, widget=None, returnData=None):
+        if hint == QStyle.StyleHint.SH_UnderlineShortcut:
+            return 0
+        return super().styleHint(hint, option, widget, returnData)
+
+
+def green_spin_buttons() -> str:
+    """Style sheet for a window whose number boxes need easy-to-see arrows (the skin editor's color window):
+    the up/down buttons in the switch's light green, whatever the theme."""
+    green, hover, down = PALETTES["dark"]["switch_on"], "#6dc66d", "#4cae4c"
+    up_arrow, down_arrow = (UI_ART / "spin-up.png").as_posix(), (UI_ART / "spin-down.png").as_posix()
+    return f"""
+QSpinBox {{ padding-right: 24px; }}
+QSpinBox::up-button, QSpinBox::down-button {{
+    subcontrol-origin: border; width: 20px; background: {green}; border: none; }}
+QSpinBox::up-button {{ subcontrol-position: top right; border-top-right-radius: 6px;
+    border-bottom: 1px solid {down}; }}
+QSpinBox::down-button {{ subcontrol-position: bottom right; border-bottom-right-radius: 6px; }}
+QSpinBox::up-button:hover, QSpinBox::down-button:hover {{ background: {hover}; }}
+QSpinBox::up-button:pressed, QSpinBox::down-button:pressed {{ background: {down}; }}
+QSpinBox::up-arrow {{ image: url("{up_arrow}"); width: 7px; height: 4px; }}
+QSpinBox::down-arrow {{ image: url("{down_arrow}"); width: 7px; height: 4px; }}
+"""

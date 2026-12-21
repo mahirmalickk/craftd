@@ -52,6 +52,18 @@ class FakeAuthServers:
         self.skin_url = "http://textures.minecraft.net/texture/abc123"
         self.issued = 0  # how many Minecraft tokens were handed out
         self.seen_tokens: list[str] = []
+        # skins and capes
+        self.variant = "CLASSIC"
+        self.capes = [{"id": "cape-1", "state": "ACTIVE", "url": "http://textures.minecraft.net/texture/cape1",
+                       "alias": "MIGRATOR"},
+                      {"id": "cape-2", "state": "INACTIVE", "url": "http://textures.minecraft.net/texture/cape2",
+                       "alias": "VANILLA"}]
+        self.uploads: list[tuple[str, bytes]] = []  # (variant, png) for each skin upload
+        self.textures: dict[str, bytes] = {}  # texture url → png (default: a plain one)
+        self.players = {"jeb_": ("853c80ef3c3749fdaa49938b674adae6", "http://textures.minecraft.net/texture/jeb",
+                                 "slim"),
+                        "Notch": ("069a79f444e94726a5befca90e38aaf5", "", "")}  # no custom skin
+        self.skin_status = 200  # e.g. 400 to reject an upload, 429 for too many
 
     def request(self, method, url, timeout=None, data=None, json=None, headers=None, **_kw):
         path = url.split("://", 1)[1]
@@ -87,18 +99,53 @@ class FakeAuthServers:
                                           "errorMessage": "Invalid app registration, see https://aka.ms/AppRegInfo"})
             self.issued += 1
             return FakeResponse(200, {"access_token": f"mc-token-{self.issued}", "expires_in": 86400})
-        if path.startswith("api.minecraftservices.com/"):
+        if path.startswith("api.minecraftservices.com/") and "/lookup/" not in path:
             self.seen_tokens.append(headers["Authorization"])
         if path == "api.minecraftservices.com/entitlements/mcstore":
             items = [{"name": "product_minecraft"}, {"name": "game_minecraft"}] if self.owns_game else []
             return FakeResponse(200, {"items": items})
+        if path.startswith("api.minecraftservices.com/minecraft/profile/lookup/name/"):
+            name = path.rsplit("/", 1)[1]
+            hit = next((k for k in self.players if k.lower() == name.lower()), None)
+            if not hit:
+                return FakeResponse(404, {"errorMessage": "Couldn't find any profile with name " + name})
+            return FakeResponse(200, {"id": self.players[hit][0], "name": hit})
+        if path.startswith("sessionserver.mojang.com/session/minecraft/profile/"):
+            import base64
+            import json as jsonlib
+            uid = path.rsplit("/", 1)[1]
+            name, (pid, url, model) = next((k, v) for k, v in self.players.items() if v[0] == uid)
+            textures = {"SKIN": {"url": url, **({"metadata": {"model": "slim"}} if model == "slim" else {})}} if url \
+                else {}
+            value = base64.b64encode(jsonlib.dumps({"profileName": name, "textures": textures}).encode()).decode()
+            return FakeResponse(200, {"id": pid, "name": name, "properties": [{"name": "textures", "value": value}]})
+        if path == "api.minecraftservices.com/minecraft/profile/skins" and method == "POST":
+            if self.skin_status != 200:
+                return FakeResponse(self.skin_status, {"errorMessage": "Could not upload skin"})
+            png = _kw["files"]["file"][1]
+            assert png.startswith(b"\x89PNG") and data["variant"] in ("classic", "slim")
+            self.uploads.append((data["variant"], png))
+            self.skin_url = f"http://textures.minecraft.net/texture/up{len(self.uploads)}"
+            self.textures[self.skin_url] = png
+            self.variant = data["variant"].upper()
+            return FakeResponse(200, self._profile())
+        if path == "api.minecraftservices.com/minecraft/profile/capes/active":
+            if method == "PUT":
+                assert any(c["id"] == json["capeId"] for c in self.capes)
+            for c in self.capes:
+                c["state"] = "ACTIVE" if method == "PUT" and c["id"] == json["capeId"] else "INACTIVE"
+            return FakeResponse(200, self._profile())
         if path == "api.minecraftservices.com/minecraft/profile":
             if not (self.owns_game and self.has_profile):
                 return FakeResponse(404, {"error": "NOT_FOUND"})
-            return FakeResponse(200, {"id": self.uuid, "name": self.name, "skins": [
-                {"id": "s1", "state": "ACTIVE", "url": self.skin_url, "variant": "CLASSIC"}], "capes": []})
+            return FakeResponse(200, self._profile())
         if path.startswith("textures.minecraft.net/"):
-            return FakeResponse(200, content=tiny_png())
+            return FakeResponse(200, content=self.textures.get(url.replace("https://", "http://"), tiny_png()))
         raise AssertionError(f"unexpected request: {method} {url}")
+
+    def _profile(self) -> dict:
+        return {"id": self.uuid, "name": self.name, "skins": [
+            {"id": "s1", "state": "ACTIVE", "url": self.skin_url, "variant": self.variant}],
+            "capes": [dict(c) for c in self.capes]}
 
 

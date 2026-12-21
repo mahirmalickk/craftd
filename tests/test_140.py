@@ -468,7 +468,7 @@ def test_find_logo(app, fake, tmp_path):
     assert mrpack.find_logo(fake, pack, tmp_path / "logos2") is None  # offline: no logo, no error
 
 
-def test_modpack_file_install_uses_its_logo(app, fake, tmp_path, monkeypatch):
+def test_modpack_file_install_uses_its_logo(app, fake, tmp_path, monkeypatch, install_windows):
     qapp()
     from craftd.gui import main_window as mw
     pack = tmp_path / "cozy.mrpack"
@@ -562,3 +562,101 @@ def test_linked_instances_show_their_launchers_picture(app, tmp_path):
     assert center_color(win.instance_pixmap(atm, 64)) == "#00ffff" != default
     app.folders.set_instance_icon(atm.id, own)  # Change Icon… still wins
     assert center_color(win.instance_pixmap(atm, 64)) == "#ff00ff"
+
+
+
+# ---- the install window ------------------------------------------------------------------------------------
+def big_pack(fake, n=6):
+    """An .mrpack with n mods on the fake Modrinth."""
+    import hashlib
+    import io
+    import zipfile
+    files = []
+    for i in range(n):
+        v, content = fake.add_version(f"mod{i}", f"Mod {i}", "1.0", ["26.3"], ["fabric"])
+        f = v["files"][0]
+        files.append({"path": f"mods/{f['filename']}", "hashes": {"sha1": hashlib.sha1(content).hexdigest()},
+                      "downloads": [f["url"]], "fileSize": len(content)})
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zf:
+        zf.writestr("modrinth.index.json", json.dumps({
+            "formatVersion": 1, "game": "minecraft", "versionId": "1.0", "name": "Big Pack", "files": files,
+            "dependencies": {"minecraft": "26.3", "fabric-loader": "0.17.2"}}))
+    return out.getvalue()
+
+
+def test_install_window_shows_progress_and_done(app, fake, tmp_path):
+    qapp()
+    from craftd.gui.dialogs import ModpackInstallDialog
+    from craftd.gui.workers import Runner
+    pack = tmp_path / "big.mrpack"
+    pack.write_bytes(big_pack(fake))
+    runner = Runner(lambda _m: None, lambda m: pytest.fail(m))
+    seen = []
+    dlg = ModpackInstallDialog(app, runner, "Big Pack", lambda _p: pack)
+    dlg.bar.valueChanged.connect(lambda v: seen.append((v, dlg.bar.maximum())))
+    assert dlg.heading.text() == "Installing Big Pack" and dlg.bar.maximum() == 0  # busy until it knows the count
+    end = time.time() + 10
+    while dlg.installed is None and time.time() < end:
+        qapp().processEvents()
+        time.sleep(0.01)
+    assert dlg.installed and dlg.installed.name == "Big Pack" and len(list(dlg.installed.mods_dir.iterdir())) == 6
+    assert (dlg.bar.value(), dlg.bar.maximum(), dlg.bar.format()) == (6, 6, "6 of 6 files")
+    assert [v for v, m in seen if m == 6] == sorted(v for v, m in seen if m == 6)  # only ever fills up
+    assert dlg.heading.text() == "Installed Big Pack" and dlg.note.isHidden()
+    assert [b.text() for b in dlg.buttons.buttons()] == ["Done"]
+
+
+def test_install_window_cancel_removes_the_half_made_instance(app, fake, tmp_path, monkeypatch):
+    qapp()
+    import threading
+    from craftd.gui.dialogs import ModpackInstallDialog
+    from craftd.gui.workers import Runner
+    pack = tmp_path / "big.mrpack"
+    pack.write_bytes(big_pack(fake))
+    started, release = threading.Event(), threading.Event()
+    real = fake.download
+
+    def slow(url, dest, *a, **k):
+        if "mod2" in url:  # pause on the third mod until Cancel is pressed
+            started.set()
+            release.wait(5)
+        return real(url, dest, *a, **k)
+
+    monkeypatch.setattr(fake, "download", slow)
+    errors = []
+    runner = Runner(lambda _m: None, errors.append)
+    dlg = ModpackInstallDialog(app, runner, "Big Pack", lambda _p: pack)
+    dlg.show()
+    end = time.time() + 10
+    while not started.is_set() and time.time() < end:
+        qapp().processEvents()
+        time.sleep(0.01)
+    assert app.manager.list()  # half-made instance is there while it installs
+    dlg.reject()  # Cancel
+    release.set()
+    end = time.time() + 10
+    while runner.active and time.time() < end:
+        qapp().processEvents()
+        time.sleep(0.01)
+    qapp().processEvents()
+    assert dlg.cancel.is_set() and dlg.installed is None
+    assert app.manager.list() == [] and errors == []  # removed again, and no error box
+
+
+def test_install_window_failure_says_why(app, fake, tmp_path):
+    qapp()
+    from craftd.gui.dialogs import ModpackInstallDialog
+    from craftd.gui.workers import Runner
+    pack = tmp_path / "big.mrpack"
+    pack.write_bytes(big_pack(fake))
+    fake.online = False
+    runner = Runner(lambda _m: None, lambda m: pytest.fail(m))
+    dlg = ModpackInstallDialog(app, runner, "Big Pack", lambda _p: pack)
+    end = time.time() + 10
+    while runner.active and time.time() < end:
+        qapp().processEvents()
+        time.sleep(0.01)
+    qapp().processEvents()
+    assert dlg.status.text().startswith("Couldn't install the modpack:") and dlg.bar.format() == "Stopped"
+    assert [b.text() for b in dlg.buttons.buttons()] == ["Close"] and app.manager.list() == []

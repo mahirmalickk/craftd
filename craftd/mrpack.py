@@ -125,16 +125,31 @@ def _extract_overrides(zf: zipfile.ZipFile, game_dir: Path) -> int:
     return count
 
 
-def install(manager, client, pack: Path, name: str | None = None, progress: Progress = _noop) -> Instance:
+class InstallCancelled(Exception):
+    """Cancel was pressed while a modpack was installing."""
+    expected = True  # not a crash: logged as one line
+
+
+def install(manager, client, pack: Path, name: str | None = None, progress: Progress = _noop,
+            step=None, cancel=None) -> Instance:
     """Create a Craftd instance from an .mrpack: download every mod, then copy the overrides.
-    If anything fails, the half-made instance is removed again."""
+    step(done, total) reports files done; cancel (a threading.Event) stops between files.
+    If anything fails or it's cancelled, the half-made instance is removed again."""
     index = read_index(pack)
     inst = manager.create(name or index.name, index.game_version, index.loader, index.loader_version)
     try:
         total = len(index.files)
+        if step:
+            step(0, total)
         for n, f in enumerate(index.files, 1):
+            if cancel is not None and cancel.is_set():
+                raise InstallCancelled("Cancelled")
             progress(f"Downloading {n}/{total}: {PurePosixPath(f.path).name}")
             client.download(f.url, inst.game_dir.joinpath(*PurePosixPath(f.path).parts), f.sha1)
+            if step:
+                step(n, total)
+        if cancel is not None and cancel.is_set():
+            raise InstallCancelled("Cancelled")
         progress("Copying the modpack's settings and files…")
         with zipfile.ZipFile(pack) as zf:
             _extract_overrides(zf, inst.game_dir)

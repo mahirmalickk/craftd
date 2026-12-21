@@ -20,6 +20,31 @@ from .widgets import BADGE_ROLE
 
 ENTRY_ROLE = Qt.ItemDataRole.UserRole + 40  # ("instance", id) or ("folder", id)
 ICON_ROLE = Qt.ItemDataRole.UserRole + 41  # QPixmap at the tile's icon size
+SUBTITLE_ROLE = Qt.ItemDataRole.UserRole + 42  # cards: the line under the name ("Fabric 26.3", "3 instances")
+PLAY_ROLE = Qt.ItemDataRole.UserRole + 43  # cards: "play", "stop", or "" (a folder, or can't be launched here)
+PIN_ROLE = Qt.ItemDataRole.UserRole + 44  # pinned to the top (1.6.1): a little pin in the corner
+PLAYED_ROLE = Qt.ItemDataRole.UserRole + 45  # cards: playtime and last played ("12h 40m · today")
+
+PIN_ART = ["..###..",
+           ".#####.",
+           ".#####.",
+           "..###..",
+           "#######",
+           "...#...",
+           "...#...",
+           "...#..."]
+
+
+def draw_pin(painter: QPainter, x: int, y: int, scale: int = 2) -> None:
+    """A small pixel pin (the theme's accent), drawn with its top-left at (x, y)."""
+    painter.save()
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(theme.color("accent")))
+    for j, row in enumerate(PIN_ART):
+        for i, ch in enumerate(row):
+            if ch == "#":
+                painter.drawRect(x + i * scale, y + j * scale, scale, scale)
+    painter.restore()
 
 _GRASS = ("GGgGGGGgGGGGgGGG",
           "GgGGGgGGGGgGGGgG",
@@ -157,6 +182,8 @@ class TileDelegate(QStyledItemDelegate):
         top = r.top() + self.PAD
         if icon_size:
             painter.drawPixmap(r.left() + (r.width() - icon_size) // 2, top, pm)
+        if index.data(PIN_ROLE):  # pinned: a little pin at the icon's top-left corner
+            draw_pin(painter, r.left() + (r.width() - icon_size) // 2 - 8, top - 4, 2)
 
         count = index.data(BADGE_ROLE) or 0
         if count:
@@ -183,12 +210,97 @@ class TileDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class CardDelegate(QStyledItemDelegate):
+    """The Rail layout's instance card: icon, name and a line under it, and a ▶ button (⏹ while it's running)."""
+
+    MARGIN = 6
+
+    def sizeHint(self, option, index) -> QSize:
+        view = self.parent()
+        return view.gridSize() if view is not None else QSize(300, 90)
+
+    def card_rect(self, rect: QRect) -> QRect:
+        return rect.adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+
+    def play_rect(self, rect: QRect) -> QRect:
+        r = self.card_rect(rect)
+        size = max(28, min(40, r.height() - 24))
+        return QRect(r.right() - 12 - size, r.center().y() - size // 2, size, size)
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = self.card_rect(option.rect)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        painter.setPen(QColor(theme.color("accent" if selected else "border")))
+        painter.setBrush(QColor(theme.color("selected" if selected else "hover" if hover else "surface")))
+        painter.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
+
+        pm: QPixmap = index.data(ICON_ROLE)
+        icon = pm.width() if pm is not None and not pm.isNull() else 0
+        x = r.left() + 12
+        if icon:
+            painter.drawPixmap(x, r.center().y() - icon // 2, pm)
+        if index.data(PIN_ROLE):
+            draw_pin(painter, r.left() + 4, r.top() + 4, 2)
+        x += icon + 12
+        play = index.data(PLAY_ROLE) or ""
+        right = (self.play_rect(option.rect).left() - 10) if play else r.right() - 12
+        name_font = QFont(option.font)
+        name_font.setPixelSize(theme.px("base"))
+        name_font.setBold(True)
+        sub_font = QFont(option.font)
+        sub_font.setPixelSize(max(10, int(theme.px("base") * 0.85)))
+        nfm, sfm = QFontMetrics(name_font), QFontMetrics(sub_font)
+        played = index.data(PLAYED_ROLE) or ""
+        lines = nfm.height() + sfm.height() + 2 + ((sfm.height() + 1) if played else 0)
+        top = r.center().y() - lines // 2
+        painter.setFont(name_font)
+        painter.setPen(QColor(theme.color("text")))
+        name = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        painter.drawText(QRect(x, top, right - x, nfm.height()), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                         nfm.elidedText(name, Qt.TextElideMode.ElideRight, right - x))
+        painter.setFont(sub_font)
+        painter.setPen(QColor(theme.color("muted")))
+        sub = index.data(SUBTITLE_ROLE) or ""
+        painter.drawText(QRect(x, top + nfm.height() + 2, right - x, sfm.height()),
+                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                         sfm.elidedText(sub, Qt.TextElideMode.ElideRight, right - x))
+        if played:
+            painter.drawText(QRect(x, top + nfm.height() + 3 + sfm.height(), right - x, sfm.height()),
+                             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                             sfm.elidedText(played, Qt.TextElideMode.ElideRight, right - x))
+
+        if play:
+            b = self.play_rect(option.rect)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.color("accent") if play != "off" else theme.color("raised")))
+            painter.drawRoundedRect(QRectF(b), 8, 8)
+            painter.setBrush(QColor(theme.color("on_accent") if play != "off" else theme.color("faint")))
+            s = b.height() // 3
+            c = b.center()
+            if play == "stop":
+                painter.drawRect(QRect(c.x() - s // 2, c.y() - s // 2, s, s))
+            else:
+                from PySide6.QtCore import QPointF
+                from PySide6.QtGui import QPolygonF
+                painter.drawPolygon(QPolygonF([QPointF(c.x() - s / 2 + 1, c.y() - s / 2 - 1),
+                                               QPointF(c.x() - s / 2 + 1, c.y() + s / 2 + 1),
+                                               QPointF(c.x() + s / 2 + 2, c.y())]))
+        painter.restore()
+
+
+TILE_ICON = {"small": 32, "medium": 48, "large": 64}
+
+
 class InstanceGrid(QListWidget):
     """Instances and folders as tiles that wrap to the sidebar's width (3 to a row, 2 when it's narrow).
     Drag an instance onto a folder to put it there."""
 
     dropped_on_folder = Signal(str, str)  # instance id, folder id
     layout_changed = Signal()  # tile size changed: icons need redrawing at the new size
+    play_clicked = Signal(str)  # cards: the ▶ / ⏹ button on an instance's card
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -202,7 +314,11 @@ class InstanceGrid(QListWidget):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setMouseTracking(True)
-        self.setItemDelegate(TileDelegate(self))
+        self.mode = "sidebar"  # "sidebar" (Craftd), "wide" (Classic: as many columns as fit) or "cards" (Rail)
+        self.tile = "medium"  # Settings → Layout → Instance tiles
+        self._tiles = TileDelegate(self)
+        self._cards = CardDelegate(self)
+        self.setItemDelegate(self._tiles)
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
@@ -211,14 +327,53 @@ class InstanceGrid(QListWidget):
         self._fit()
 
     # ---- sizing ------------------------------------------------------------------------------------
+    def set_mode(self, mode: str, tile: str | None = None) -> None:
+        """How the grid shows: tiles in the sidebar, a wide grid of tiles, or cards. tile: small/medium/large."""
+        self.mode = mode
+        if tile:
+            self.tile = tile
+        self.setItemDelegate(self._cards if mode == "cards" else self._tiles)
+        self.setSpacing(0)
+        self._fit()
+        self.doItemsLayout()
+        self.viewport().update()
+
     def _fit(self) -> None:
         # leave room for the scroll bar: Qt wraps a row early if it might need one
         width = max(self.viewport().width() - self.verticalScrollBar().sizeHint().width() - 2, 110)
-        cols = 3 if width >= 3 * 70 else 2
+        if not self.isVisible():  # not on screen yet (or parked while the layout changes): size for the usual width
+            width = max(width, 266)
+        mode, tile = getattr(self, "mode", "sidebar"), getattr(self, "tile", "medium")
+        if mode == "cards":
+            icon = TILE_ICON[tile]
+            min_w = {"small": 230, "medium": 290, "large": 350}[tile]
+            cols = max(1, width // min_w)
+            self._apply(QSize(width // cols, max(icon + 28, 3 * QFontMetrics(self.font()).height() + 12)
+                              + 2 * CardDelegate.MARGIN), icon)
+            return
+        fm = QFontMetrics(self._tiles._font(self.font()))
+        if mode == "wide":
+            icon = TILE_ICON[tile]
+            cell = {"small": 84, "medium": 104, "large": 132}[tile]
+            cell = width // max(1, width // cell)  # spread the columns out evenly
+            self._apply(QSize(cell, TileDelegate.PAD + icon + 4 + 2 * fm.height() + 8), icon)
+            return
+        if tile == "small":
+            cols = 4 if width >= 4 * 62 else 3
+        elif tile == "large":
+            cols = 2
+        else:
+            cols = 3 if width >= 3 * 70 else 2
         cell = width // cols
-        icon = 48 if cell >= 84 else 40 if cell >= 70 else 32
-        fm = QFontMetrics(self.itemDelegate()._font(self.font()))
-        size = QSize(cell, TileDelegate.PAD + icon + 4 + 2 * fm.height() + 8)
+        if tile == "small":
+            icon = 32
+        elif tile == "large":
+            icon = 64 if cell >= 100 else 48
+        else:
+            icon = 48 if cell >= 84 else 40 if cell >= 70 else 32
+        self._apply(QSize(cell, TileDelegate.PAD + icon + 4 + 2 * fm.height() + 8), icon)
+
+    def _apply(self, size: QSize, icon: int) -> None:
         changed = icon != self.icon_size
         self.icon_size = icon
         if size != self.gridSize():
@@ -229,6 +384,26 @@ class InstanceGrid(QListWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._fit()
+
+    def play_hit(self, pos) -> str | None:
+        """The instance whose card's ▶ button is at pos (cards only)."""
+        if self.mode != "cards":
+            return None
+        index = self.indexAt(pos)
+        if not index.isValid() or not index.data(PLAY_ROLE):
+            return None
+        entry = index.data(ENTRY_ROLE) or ("", "")
+        rect = self.visualRect(index)
+        return entry[1] if entry[0] == "instance" and self._cards.play_rect(rect).contains(pos) else None
+
+    def mousePressEvent(self, event) -> None:
+        hit = self.play_hit(event.position().toPoint()) if event.button() == Qt.MouseButton.LeftButton else None
+        if hit:
+            self.setCurrentIndex(self.indexAt(event.position().toPoint()))
+            self.play_clicked.emit(hit)
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
     # ---- drag an instance onto a folder ------------------------------------------------------------
     def _drop_target(self, event):

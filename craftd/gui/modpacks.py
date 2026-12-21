@@ -298,39 +298,26 @@ class ModpacksDialog(QDialog):
 
     # ---- installing --------------------------------------------------------------------------------
     def install(self) -> None:
-        from .. import mrpack
+        """Opens a progress window for the install; this dialog closes when the modpack is installed."""
+        from .dialogs import ModpackInstallDialog
         row = self.version.currentIndex()
         if row < 0 or row >= len(self.shown_versions):
             return
         version, name = self.shown_versions[row], self.name.text().strip()
+        hit = self.current_hit() or {}
         app = self.app
 
-        def work(progress):
+        def get_pack(progress):
             f = primary_file(version)
             dest = app.home / "cache" / "modpacks" / f["filename"]
             if not dest.is_file():
-                progress(f"Downloading {f['filename']}…")
+                progress(f"Downloading the modpack ({f['filename']})…")
                 app.client.download(f["url"], dest, (f.get("hashes") or {}).get("sha1"))
-            inst = mrpack.install(app.manager, app.client, dest, name or None, progress)
-            progress("Getting the modpack's logo…")
-            return inst, mrpack.find_logo(app.client, dest, app.home / "cache" / "logos")
+            return dest
 
-        def done(result):
-            inst, logo = result
-            if logo:
-                try:
-                    app.folders.set_instance_icon(inst.id, logo)
-                except OSError:
-                    pass
-            self.installed = inst
-            self.install_btn.setEnabled(True)
-            QMessageBox.information(self, "Craftd", f"Installed {inst.name}. Select it and press ▶ Launch to play.")
+        dialog = ModpackInstallDialog(app, self.runner, name or hit.get("title") or "modpack", get_pack, name or None,
+                                      icon=self.icons.pixmaps.get(hit.get("icon_url")), parent=self)
+        dialog.exec()
+        if dialog.installed:
+            self.installed = dialog.installed
             self.accept()
-
-        def failed(msg):
-            self.install_btn.setEnabled(True)
-            self.progress.setText("")
-            QMessageBox.warning(self, "Craftd", f"Couldn't install the modpack: {msg}")
-
-        self.install_btn.setEnabled(False)
-        self.runner.run(work, on_done=done, on_error=failed, progress=self.progress.setText)

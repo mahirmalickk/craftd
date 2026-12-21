@@ -28,7 +28,8 @@ class _Steps(QObject):
 class LaunchDialog(QDialog):
     """Checks the game files, Java and the sign-in, then starts Minecraft and closes by itself."""
 
-    def __init__(self, app: Craftd, runner: Runner, inst: Instance, parent=None):
+    def __init__(self, app: Craftd, runner: Runner, inst: Instance, parent=None, account: str | None = None,
+                 join: tuple[str, str] | None = None):
         super().__init__(parent)
         self.app, self.inst = app, inst
         self.game: GameProcess | None = None
@@ -61,7 +62,14 @@ class LaunchDialog(QDialog):
         self.steps = _Steps(self)
         self.steps.moved.connect(self._step)
         cancel, emit = self.cancel, self.steps.moved.emit
-        runner.run(lambda p: app.launcher.prepare(inst, progress=p, cancel=cancel, step=emit),
+        if account:
+            acc = app.accounts.get(account)
+            heading.setText(f"Launching {inst.name} as {acc.name if acc else 'another account'}")
+        if join:
+            what = "the world" if join[0] == "world" else "the server"
+            self.note.setText(f"Minecraft {inst.game_version} · it opens {what} {join[1]} when it's ready.")
+        runner.run(lambda p: app.launcher.prepare(inst, progress=p, cancel=cancel, step=emit, account=account,
+                                                  join=join),
                    on_done=self._ready, on_error=self._failed, progress=self._progress)
 
     def _progress(self, text: str) -> None:

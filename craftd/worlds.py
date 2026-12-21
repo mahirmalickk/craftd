@@ -24,80 +24,20 @@ def _noop(_: str) -> None:
     pass
 
 
-# ---- a small NBT reader (only what level.dat needs) -------------------------------------------
-class NBTError(ValueError):
-    pass
-
-
-class _Reader:
-    def __init__(self, data: bytes):
-        self.data, self.pos = data, 0
-
-    def take(self, n: int) -> bytes:
-        if self.pos + n > len(self.data):
-            raise NBTError("level.dat ends too early")
-        chunk = self.data[self.pos:self.pos + n]
-        self.pos += n
-        return chunk
-
-    def unpack(self, fmt: str):
-        size = struct.calcsize(fmt)
-        return struct.unpack(fmt, self.take(size))[0]
-
-    def string(self) -> str:
-        return self.take(self.unpack(">H")).decode("utf-8", errors="replace")
-
-    def payload(self, tag: int, depth: int = 0):
-        if depth > 64:
-            raise NBTError("level.dat is nested too deeply")
-        if tag == 1:
-            return self.unpack(">b")
-        if tag == 2:
-            return self.unpack(">h")
-        if tag == 3:
-            return self.unpack(">i")
-        if tag == 4:
-            return self.unpack(">q")
-        if tag == 5:
-            return self.unpack(">f")
-        if tag == 6:
-            return self.unpack(">d")
-        if tag == 7:
-            return self.take(self.unpack(">i"))
-        if tag == 8:
-            return self.string()
-        if tag == 9:
-            inner, count = self.unpack(">b"), self.unpack(">i")
-            return [self.payload(inner, depth + 1) for _ in range(max(count, 0))]
-        if tag == 10:
-            out = {}
-            while True:
-                inner = self.unpack(">b")
-                if inner == 0:
-                    return out
-                key = self.string()
-                out[key] = self.payload(inner, depth + 1)
-        if tag == 11:
-            count = self.unpack(">i")
-            return [self.unpack(">i") for _ in range(max(count, 0))]
-        if tag == 12:
-            count = self.unpack(">i")
-            return [self.unpack(">q") for _ in range(max(count, 0))]
-        raise NBTError(f"Unknown NBT tag {tag}")
+# ---- reading level.dat (craftd/nbt.py does the NBT) -----------------------------------------
+from .nbt import NBTError  # noqa: E402  (kept here: older code catches worlds.NBTError)
+from . import nbt  # noqa: E402
 
 
 def read_nbt(path: Path) -> dict:
-    raw = path.read_bytes()
-    data = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
-    r = _Reader(data)
-    tag = r.unpack(">b")
-    if tag != 10:
-        raise NBTError("level.dat doesn't start with a compound tag")
-    r.string()  # the root's name (usually empty)
-    return r.payload(10)
+    """A whole NBT file as plain Python values."""
+    return nbt.plain(nbt.load(path)[1])
 
 
 # ---- worlds ------------------------------------------------------------------------------------
+GAME_MODES = {0: "Survival", 1: "Creative", 2: "Adventure", 3: "Spectator"}
+
+
 @dataclass
 class World:
     path: Path
@@ -105,31 +45,56 @@ class World:
     version: str | None  # Minecraft version it was last played in, e.g. "1.21.1"
     data_version: int | None
     size: int
+    last_played: float | None = None  # a timestamp (level.dat keeps milliseconds)
+    mode: str = ""  # Survival, Creative, Adventure, Spectator, or Hardcore
+    cheats: bool = False
+    seed: int | None = None
+    readable: bool = True  # False: level.dat couldn't be read (shown anyway, without details)
 
     @property
     def folder(self) -> str:
         return self.path.name
 
+    @property
+    def icon(self) -> Path | None:
+        icon = self.path / "icon.png"
+        return icon if icon.is_file() else None
+
 
 def _folder_size(path: Path) -> int:
-    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+    total = 0
+    for f in path.rglob("*"):
+        try:
+            if f.is_file():
+                total += f.stat().st_size
+        except OSError:
+            pass
+    return total
 
 
-def read_world(path: Path) -> World | None:
+def read_world(path: Path, size: bool = True) -> World | None:
     level = path / "level.dat"
     if not level.is_file():
         return None
-    name, version, data_version = path.name, None, None
+    world = World(path, path.name, None, None, _folder_size(path) if size else 0)
     try:
         data = read_nbt(level).get("Data", {})
-        name = data.get("LevelName") or name
+        world.name = str(data.get("LevelName") or path.name)
         v = data.get("Version") or {}
-        version = v.get("Name") or None
-        data_version = data.get("DataVersion", v.get("Id"))
-    except (OSError, EOFError, NBTError, gzip.BadGzipFile, struct.error, AttributeError):
-        pass  # unreadable level.dat: still listed, with the version unknown
-    return World(path, str(name), version, data_version if isinstance(data_version, int) else None,
-                 _folder_size(path))
+        world.version = v.get("Name") or None
+        dv = data.get("DataVersion", v.get("Id"))
+        world.data_version = dv if isinstance(dv, int) else None
+        last = data.get("LastPlayed")
+        world.last_played = last / 1000 if isinstance(last, int) and last > 0 else None
+        mode = data.get("GameType")
+        world.mode = "Hardcore" if data.get("hardcore") else GAME_MODES.get(mode, "") if isinstance(mode, int) else ""
+        world.cheats = bool(data.get("allowCommands"))
+        gen = data.get("WorldGenSettings") or {}  # 1.16+; older worlds keep RandomSeed
+        seed = gen.get("seed", data.get("RandomSeed"))
+        world.seed = seed if isinstance(seed, int) else None
+    except (OSError, EOFError, NBTError, gzip.BadGzipFile, struct.error, AttributeError, TypeError):
+        world.readable = False  # unreadable level.dat: still listed, without details
+    return world
 
 
 def scan(inst) -> list[World]:
@@ -185,3 +150,198 @@ def copy_worlds(worlds: list[World], target, order, progress: Progress = _noop) 
             continue
         report.copied.append(w.name)
     return report
+
+
+# ---- managing worlds (1.6.2: the Worlds & Servers tab) ----------------------------------------
+def in_use(world: World) -> bool:
+    """Minecraft has this world open (it holds session.lock while playing)."""
+    lock = world.path / "session.lock"
+    if not lock.exists():
+        return False
+    try:  # Windows refuses to open a file Minecraft is holding; elsewhere the game being open is checked instead
+        with open(lock, "a"):
+            return False
+    except OSError:
+        return True
+
+
+def _free_folder(saves: Path, wanted: str) -> Path:
+    """saves/<wanted>, or <wanted> (2), (3)… if that's taken. Folder names avoid characters Windows forbids."""
+    clean = "".join("_" if c in '<>:"/\\|?*' or ord(c) < 32 else c for c in wanted).strip(" .") or "World"
+    path, n = saves / clean, 2
+    while path.exists():
+        path = saves / f"{clean} ({n})"
+        n += 1
+    return path
+
+
+def rename(world: World, new_name: str) -> None:
+    """Rename it the way Minecraft does: the name shown in the world list (LevelName). The folder stays."""
+    new_name = new_name.strip()
+    if not new_name:
+        raise ValueError("A world needs a name.")
+    level = world.path / "level.dat"
+    name, root, gz = nbt.load(level)
+    data = root.get("Data")
+    if data is None or data.type != nbt.COMPOUND:
+        raise NBTError("level.dat has no Data")
+    data.value["LevelName"] = nbt.Tag(nbt.STRING, new_name)
+    shutil.copy2(level, world.path / "level.dat_old")  # what Minecraft keeps too
+    nbt.save(level, root, name, gz)
+    world.name = new_name
+
+
+def duplicate(world: World, new_name: str | None = None) -> Path:
+    """Copy a world in the same instance: a new folder, and its name ("<name> copy")."""
+    saves = world.path.parent
+    new_name = (new_name or f"{world.name} copy").strip()
+    target = _free_folder(saves, new_name)
+    tmp = saves / (target.name + ".craftd-copying")
+    shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        shutil.copytree(world.path, tmp, ignore=shutil.ignore_patterns("session.lock"))
+        tmp.rename(target)
+    except OSError:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    copy = read_world(target, size=False)
+    if copy is not None and copy.readable:
+        rename(copy, new_name)
+    return target
+
+
+def backups_dir(inst) -> Path:
+    """Where backups go: <game folder>/backups, the same place Minecraft's own "Make Backup" uses."""
+    return inst.game_dir / "backups"
+
+
+def backup(world: World, inst, reason: str = "", progress: Progress = _noop) -> Path:
+    """Zip a world like Minecraft's "Make Backup": backups/<date>_<folder>.zip, the folder inside.
+    reason: "before 26.3" marks an automatic backup (kept to the newest few)."""
+    from datetime import datetime
+    import zipfile
+    out_dir = backups_dir(inst)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    stem = f"{stamp}_{world.folder}" + (f" ({reason})" if reason else "")
+    target, n = out_dir / f"{stem}.zip", 2
+    while target.exists():
+        target, n = out_dir / f"{stem} {n}.zip", n + 1
+    tmp = target.with_name(target.name + ".craftd-tmp")
+    progress(f"Backing up {world.name}…")
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            for f in sorted(world.path.rglob("*")):
+                if f.is_file() and f.name != "session.lock":
+                    zf.write(f, f"{world.folder}/{f.relative_to(world.path).as_posix()}")
+        tmp.replace(target)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+    return target
+
+
+@dataclass
+class Backup:
+    path: Path
+    folder: str  # the world folder it holds
+    made: float  # when, from the name (else the file's time)
+    automatic: bool
+    reason: str
+
+    @property
+    def size(self) -> int:
+        try:
+            return self.path.stat().st_size
+        except OSError:
+            return 0
+
+
+def list_backups(inst, world: World | None = None) -> list[Backup]:
+    """Backups in <game folder>/backups (Craftd's and Minecraft's), newest first; just one world's if given."""
+    import re
+    from datetime import datetime
+    out = []
+    d = backups_dir(inst)
+    if not d.is_dir():
+        return out
+    pattern = re.compile(r"^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_(.+?)(?: \((before [^)]+)\))?(?: \d+)?\.zip$")
+    for f in d.iterdir():
+        m = pattern.match(f.name)
+        if not m or not f.is_file():
+            continue
+        try:
+            made = datetime.strptime(m.group(1), "%Y-%m-%d_%H-%M-%S").timestamp()
+        except ValueError:
+            made = f.stat().st_mtime
+        b = Backup(f, m.group(2), made, bool(m.group(3)), m.group(3) or "")
+        if world is None or b.folder == world.folder:
+            out.append(b)
+    def newest_first(b: Backup):  # names only go to the second: the file's own time breaks ties
+        try:
+            return (-b.made, -b.path.stat().st_mtime)
+        except OSError:
+            return (-b.made, 0.0)
+    return sorted(out, key=newest_first)
+
+
+def prune_automatic(inst, world: World, keep: int = 3) -> list[Path]:
+    """Keep only the newest `keep` automatic backups of a world; your own backups are never touched."""
+    removed = []
+    for b in [b for b in list_backups(inst, world) if b.automatic][keep:]:
+        try:
+            b.path.unlink()
+            removed.append(b.path)
+        except OSError:
+            pass
+    return removed
+
+
+def restore(backup_path: Path, inst, progress: Progress = _noop) -> Path:
+    """Unzip a backup as a new world next to the others ("<name> (restored)"); nothing is overwritten."""
+    import zipfile
+    saves = inst.game_dir / "saves"
+    saves.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(backup_path) as zf:
+        names = [n for n in zf.namelist() if not n.endswith("/")]
+        tops = {n.split("/", 1)[0] for n in names}
+        if any(n.startswith("/") or ".." in n.split("/") or ":" in n for n in zf.namelist()):
+            raise ValueError("This backup has unsafe file paths in it.")
+        if len(tops) == 1 and any(n.split("/", 1)[-1] == "level.dat" for n in names if "/" in n):
+            top = tops.pop()
+            strip = len(top) + 1
+        elif "level.dat" in names:
+            top, strip = backup_path.stem, 0
+        else:
+            raise ValueError("This zip isn't a world backup (there's no level.dat in it).")
+        target = _free_folder(saves, f"{top} (restored)")
+        tmp = saves / (target.name + ".craftd-restoring")
+        shutil.rmtree(tmp, ignore_errors=True)
+        progress(f"Restoring {top}…")
+        try:
+            for n in names:
+                rel = n[strip:]
+                if not rel:
+                    continue
+                dest = tmp / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(n) as src, open(dest, "wb") as out:
+                    shutil.copyfileobj(src, out)
+            tmp.rename(target)
+        except OSError:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+    world = read_world(target, size=False)
+    if world is not None and world.readable:
+        rename(world, f"{world.name} (restored)")
+    return target
+
+
+def backup_all(inst, reason: str, progress: Progress = _noop, keep: int = 3) -> list[Path]:
+    """Back up every world in an instance (automatic: before changing its version), then prune old automatic
+    backups."""
+    made = []
+    for w in scan(inst):
+        made.append(backup(w, inst, reason, progress))
+        prune_automatic(inst, w, keep)
+    return made

@@ -107,7 +107,7 @@ def test_right_click_edit_in_window(qapp, app, tmp_path, monkeypatch):
     win = MainWindow(app)
     win.refresh_instances(select_id=inst.id)
     menu = win.instance_menu(win.current())
-    assert [a.text() for a in menu.actions() if a.text()] == ["26.3", "▶ Launch", "Edit Instance…", "Rename…",
+    assert [a.text() for a in menu.actions() if a.text()] == ["26.3", "▶ Launch", "Pin to Top", "Edit Instance…", "Instance Settings…", "Rename…",
                                                               "Open Folder",
                                                               "Copy Instance…", "Share Instance…",
                                                               "Download Game Files (26.3)",

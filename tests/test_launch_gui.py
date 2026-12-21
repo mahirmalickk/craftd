@@ -98,7 +98,7 @@ def test_a_crash_offers_crash_help(app, tmp_path, monkeypatch):
     monkeypatch.setattr(CrashedDialog, "exec", lambda self: (shown.append(self), CrashedDialog.CRASH_HELP)[1])
     win.launch()
     wait(lambda: shown)
-    assert win.tabs.currentWidget() is win.crash_tab
+    assert win.tabs.currentWidget() is win.logs_tab and win.logs_tab.showing_crash_help()
     assert "exit code 1" in win.statusBar().currentMessage()
 
 

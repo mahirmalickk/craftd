@@ -17,6 +17,15 @@ SYSTEM_THEME_WHERE = {  # where the OS's own light/dark switch lives
 THEMES = {"system": SYSTEM_THEME_LABEL, "light": "Light (Iron)", "dark": "Dark (Netherite)"}
 TEXT_SIZES = {1.0: "Default", 1.5: "Large"}
 SIDEBAR_SIDES = {"left": "Left", "right": "Right"}
+# Settings → Layout (1.6.0): how the main window is arranged
+LAYOUTS = {"craftd": "Craftd", "classic": "Classic", "rail": "Rail"}
+LAYOUT_NOTES = {
+    "craftd": "A sidebar with your instances; the selected one's details beside it",
+    "classic": "A toolbar, a big grid and a side panel (like MultiMC and Prism)",
+    "rail": "An icon rail and pages (like the Modrinth App)",
+}
+TILE_SIZES = {"small": "Small", "medium": "Medium", "large": "Large"}
+SIDE_SETTING = {"craftd": "sidebar_side", "classic": "panel_side", "rail": "rail_side"}  # each layout's own side
 MIN_MEMORY_MB, MAX_MEMORY_MB = 1024, 65536  # what Settings → Memory allows
 PROXY_MODES = {"system": "Use system settings", "none": "None", "http": "HTTP proxy"}
 
@@ -26,9 +35,18 @@ class Settings:
     # Appearance
     theme: str = "system"  # "system", "light" or "dark"
     text_scale: float = 1.0
-    sidebar_side: str = "left"  # "left" or "right": drag the smooth stone, or Settings → Appearance
+    sidebar_side: str = "left"  # "left" or "right": drag the smooth stone, or Settings → Layout
+    # Layout (1.6.0)
+    layout: str = "craftd"  # "craftd", "classic" or "rail"
+    panel_side: str = "right"  # Classic: the side panel's side (like Prism's)
+    rail_side: str = "left"  # Rail: the rail's side
+    tile_size: str = "medium"  # instance tiles and cards: "small", "medium" or "large"
+    status_bar: bool = True
+    rail_labels: bool = False  # Rail: names under the icons
     # General
     check_waitlist_on_start: bool = True
+    backup_worlds_on_version_change: bool = True  # 1.6.2: zip an instance's worlds before its version changes
+    open_log_on_launch: bool = True  # 1.6.3: show Logs → Game Log when a game starts (like Prism's console)
     prism_folder: str = ""  # "" = find Prism's instances folder automatically
     multimc_folder: str = ""  # MultiMC is portable, so this is set by the user (Settings or Import from)
     last_launcher: str = "prism"  # the launcher picked last in "Move to Prism/MultiMC…"
@@ -53,6 +71,8 @@ class Settings:
     # Memory (MB)
     max_memory_mb: int = 4096
     min_memory_mb: int = 512
+    # Skin editor: the model (True) or the flat skin (False) in the middle
+    skin_editor_model_big: bool = False
     # Network
     proxy: str = "system"
     proxy_host: str = ""
@@ -87,6 +107,14 @@ class Settings:
         s.text_scale = 1.5 if s.text_scale >= 1.15 else 1.0  # older versions had more steps
         if s.sidebar_side not in SIDEBAR_SIDES:
             s.sidebar_side = "left"
+        if s.layout not in LAYOUTS:
+            s.layout = "craftd"
+        if s.panel_side not in SIDEBAR_SIDES:
+            s.panel_side = "right"
+        if s.rail_side not in SIDEBAR_SIDES:
+            s.rail_side = "left"
+        if s.tile_size not in TILE_SIZES:
+            s.tile_size = "medium"
         if s.last_launcher not in ("prism", "multimc"):
             s.last_launcher = "prism"
         if s.proxy not in PROXY_MODES:

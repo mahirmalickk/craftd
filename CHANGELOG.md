@@ -2,6 +2,209 @@
 
 All notable changes to Craftd. Newest first.
 
+## [1.6.3] - 2026-12-16 · Game log, instance settings, Launch As, Play a world
+
+### Added
+- **Logs tab** (it replaces the Crash Help tab: a **Game Log | Crash Help** switch at the top, so there are still
+  seven tabs, and the ● for a new crash is still on the tab)
+  - **Game Log** shows everything Minecraft prints, live while it runs. Warnings are amber, errors and their stack
+    traces red
+  - **Search the log…** highlights every match; Enter / Shift+Enter (or Next / Previous) jump between them
+  - **Only Problems** shows just the warnings and errors. **Follow** keeps the newest line in view. Long lines wrap
+    to the window, with a thin bar beside the rows of one wrapped line
+  - Minecraft prints its console output as log4j XML (like it does for the official launcher); Craftd turns it back
+    into readable lines, the same as `latest.log`. The Crashed window's last lines are readable too
+  - **Copy All** (or just the selection), **Open File**, **Show in Folder**
+  - The list at the top picks the log: Craftd's last launch, or Minecraft's own `latest.log` and older logs in the
+    instance's `logs` folder (handy for instances you play in Prism too)
+  - **It opens by itself when a game starts**, so you can watch Minecraft load (like Prism's console). Turn that
+    off in Settings → General → Launching
+  - After a crash, **Open Game Log** goes to this tab instead of opening the file
+- **Instance Settings** (⚙ next to Launch, or right-click → **Instance Settings…**): this instance's own
+  - **Java** and Java arguments, **memory**, **game window size** (with 720p/1080p/1440p presets), each with "Use
+    Craftd's settings" like Prism's overrides
+  - **Commands** to run before launch (Minecraft waits, and doesn't start if it fails) and after it closes. They use
+    Prism's names ($INST_NAME, $INST_DIR, $INST_MC_DIR, $INST_JAVA…), plus $INST_MC_VERSION and $INST_EXIT_CODE;
+    what they print goes in the game log
+  - **Account:** which account this instance plays as
+  - **When it starts, open:** the title screen, a world, or a server
+  - Linked Prism/MultiMC instances start with the overrides Prism has for them (memory, Java, window, commands,
+    join a server). Craftd never changes Prism's files
+  - **Reset All** goes back to Craftd's settings. Copy Instance keeps the instance's settings
+- **Launch As:** right-click an instance → Launch As → another account, just this once (when you have more than
+  one account). The account you normally use stays active
+- **▶ Play** a world and **▶ Join** a server, from the Worlds tab (or right-click them): Minecraft starts and goes
+  straight in. Opening a world needs Minecraft 1.20 or newer (Quick Play); servers work in every version
+
+### Changed
+- The Classic layout's side panel has **Instance Settings…** and **Game Log** buttons
+- Signing an account out puts the instances that used it back on the active account
+
+## [1.6.2] - 2026-12-15 · Worlds, servers, screenshots and notes
+
+### Added
+- **Worlds tab** with every world in the instance: name, game mode (and cheats), the version it was last played
+  in, when you last played it, its size and its icon. Hover a world for its folder and seed
+  - **Back Up** zips a world into the instance's `backups` folder, the same place and naming Minecraft uses
+  - **Backups…** lists them, and **Restore** adds a backup back as a new world ("… (restored)"). Nothing is ever
+    overwritten
+  - **Copy…**, **Rename…** (changes the name Minecraft shows and keeps the folder), **Delete…** (to the Recycle
+    Bin; its backups stay) and **Show in Folder**. Right-click a world for the same
+- **Automatic backups before a version change.** Changing an instance's Minecraft version in Edit Instance backs
+  up its worlds first, marked "before 26.x". The newest 3 automatic backups per world are kept; your own are
+  never removed. Edit Instance also warns when you pick an older version than the worlds were played in. Turn it
+  off in Settings → General → Worlds
+- **Servers** (under the worlds): the instance's multiplayer list, same as in-game. **+ Add Server…**,
+  **Edit…**, **Remove**, **Move Up** / **Move Down**, and the server resource packs setting (Prompt, Enabled,
+  Disabled). Server icons show once Minecraft has pinged them
+- **Screenshots tab:** thumbnails, newest first. **Open**, **Copy Image** (paste it straight into Discord),
+  **Show in Folder** and **Delete…** (several at once, to the Recycle Bin)
+- **Notes tab:** a notepad per instance for coordinates, seeds, to-dos. It saves by itself. Prism's own notes
+  for linked instances show up here too
+
+### Changed
+- Worlds and servers can't be renamed, deleted or edited while that instance's game is running (Minecraft would
+  overwrite the change); backing up and copying still work
+- The tabs are a little tighter so all seven fit
+
+## [1.6.1] - 2026-12-15 · Playtime, Play Last, pins and shortcuts
+
+### Added
+- **Playtime, like Prism's.** Craftd counts how long each game runs and when you last played
+  - **Status bar** (right side): the selected instance ("played 12h 40m · last played today") and
+    **Total playtime** across all your instances. It counts up while a game runs
+  - Also in the instance's header line, Classic's side panel, a third line on Rail's cards
+    ("12h 40m · today"), and every tile's tooltip
+  - Instances linked from Prism or MultiMC include the time those launchers recorded, plus what you've played
+    through Craftd (Craftd only reads their files)
+  - If Craftd is closed while a game runs, the time up to then still counts
+- **Sort: Last played** (and Name, Newest, Minecraft version) in the Classic and Rail layouts
+- **Play Last:** a ▶ button with the instance you played last (Craftd's sidebar, next to Classic's search,
+  Rail's top bar), or **Ctrl+L**
+- **Pin to Top** in an instance's right-click menu: pinned instances come first in every layout and sort, with a
+  little pin on their tile or card
+- **Keyboard shortcuts**
+  | Keys | Does |
+  |---|---|
+  | Ctrl+N | New Instance |
+  | Ctrl+F | Search (Classic and Rail) |
+  | Ctrl+L | Play the instance you played last |
+  | Ctrl+, | Settings |
+  | Enter | Launch the selected instance (or open the selected folder) |
+  | F2 | Rename it |
+  | Delete | Delete or unlink it |
+  | Esc | Back: out of a search, a folder, or (Rail) an instance's page |
+
+  Enter, F2 and Delete only work while the instances have the focus, so they never fire while you type
+
+### Changed
+- The status bar is one color all the way across (the playtime and the resize corner no longer sit on a lighter
+  box)
+
+## [1.6.0] - 2026-12-14 · Layouts
+
+### Added
+- **Settings → Layout: arrange Craftd the way you're used to.** Three layouts, each shown as a small picture.
+  Everything works the same in each; only where things are changes
+  - **Craftd:** the sidebar with your instances and the selected one's details beside it (as before)
+  - **Classic**, like MultiMC and Prism: a toolbar (New Instance, Browse Modpacks, Import from, Folders, Skins,
+    your account, Settings), a big grid of instances with search, and a side panel for the selected instance
+    (Launch, Edit Instance…, Carry Over…, Crash Help, Open Folder, Share, Copy, Delete). **Edit Instance…** opens
+    the instance's tabs in their own window, with **Version && Loader…** at the top
+  - **Rail**, like the Modrinth App: an icon rail (Instances, Browse Modpacks, Skins, New Instance, Import from,
+    Settings, your account) with Mahir's icons, a top bar showing where you are and whether a game is running,
+    and pages:
+    - **Instances** as cards with a ▶ button (⏹ while it's running), **All / Craftd / Linked** filters, search
+      and **Sort** (name, newest, Minecraft version). Folders are cards too
+    - **An instance's own page:** click its card. The same tabs, with ▶ Launch, Open Folder and **More** (the
+      right-click menu). Click **Instances** in the top bar to go back
+    - **Browse Modpacks** and **Skins** as pages instead of windows
+- **Fine-tune** on the same page:
+  - **Side:** each layout remembers its own: the sidebar (left), Classic's side panel (right) and the rail (left)
+  - **Instance tiles:** Small, Medium or Large (tiles and cards). Medium is the size from before
+  - **Status bar** on or off
+  - **Names under the rail icons** (Rail)
+- In Netherite, the rail icons' black lines are the theme's gray, like the Mods list's trash can
+
+### Changed
+- The sidebar's side moved from Appearance to Layout
+
+### Fixed
+- Saving Settings no longer resets the skin editor's Swap Views choice
+- Settings → Layout: the layout pictures shrink to fit, so all three choices show at the size Settings opens
+  (the Rail card was cut off)
+
+## [1.5.2] - 2026-12-14 · The model as a wireframe, like Skindex
+
+### Changed
+- **In the skin editor, the model is see-through with a wireframe** instead of a checkerboard, the way Skindex
+  (minecraftskins.com) draws it: unpainted pixels show nothing, and every face has a line between its pixels,
+  including the faces turned away from you, so you see through to the back of the body. Lines on the far side
+  are fainter. Painted pixels sit on top
+  - Painting the **Outer layer** shows its wireframe around the body's; painting the **Body**, the outer
+    layer's is faint
+  - **Grid** off leaves just the edges of each face
+  - You still paint only the side facing you; the far side can't be clicked through the wireframe
+- The Skins page's model is unchanged
+
+## [1.5.1] - 2026-12-14 · Paint on the 3D model
+
+### Added
+- **Paint straight on the model** in the skin editor. Every tool works there the same as on the flat skin:
+  Pencil, Eraser, Fill, Pick, Shade and Mirror, with Undo
+  - **Left-click** paints the pixel you click. A fast drag still fills every pixel on the way
+  - **Right-drag** turns the model; a right-click without dragging picks the color (or lightens with Shade)
+  - **Scroll** zooms in towards the mouse, **middle-drag** moves the model, **Reset View** puts it back
+  - Painting the **Body**, the outer layer turns see-through on the model and clicks go through it, so you can
+    reach the head under a hat. Choosing **Outer layer** shows the outer layer if it was hidden
+- **The pixel under the mouse is outlined on both views** (and its mirror twin, with Mirror on), so you can see
+  where a pixel of the flat skin lands on the model and the other way round
+- **Swap Views** puts the model or the flat skin in the big middle area; Craftd remembers which
+- **The model shows a checkerboard and a pixel grid** while you edit, like the flat skin, so a blank or
+  half-painted skin still shows the whole body to paint on. **Grid** turns the lines off on both views. The
+  Skins page's model stays plain
+- Shade: **Shift** also lightens, on both views
+
+### Changed
+- Recent colors: old swatches disappear at once (one could flash over the Pencil button)
+- The color window's up/down arrows are the switch's light green in both themes, so they stand out
+
+## [1.5.0] - 2026-12-14 · Skins
+
+### Added
+- **Settings → Skins**, a page for your Minecraft skin and cape
+  - **Your skin** turns in 3D (drag to spin it, double-click to face it front-on), with the cape you're wearing.
+    The **Cape** list holds the capes your account owns; picking one (or **No cape**) changes it right away.
+    Mojang doesn't let anyone upload capes, so only capes you already own are listed
+  - **Library:** skins kept in Craftd's data folder (`skins/`), shown as small 3D figures. **Use** makes the
+    selected one your skin, with its **arm width** (Classic 4 px or Slim 3 px). "✓ In use" marks the one you wear.
+    **More** (or right-click) has Rename, Duplicate, Export PNG… and Delete
+  - **Add:** From a File… (64×64 PNGs, and the old 64×32 ones, which Craftd upgrades the way Minecraft does),
+    From a Player… (copies anyone's skin by their name, from Mojang), or From the Minecraft Launcher (the skins
+    saved in its Skins tab). **Save to Library** keeps the skin you're wearing now
+  - It works without signing in, except Use and the cape. Everything goes through Mojang's own skin service
+- **Skin editor** (**New Skin…**, **Edit…**, or double-click a skin)
+  - Start from blank, Steve or Alex (read from Minecraft's own files in a version you've downloaded, so Craftd
+    doesn't ship Mojang's art), or the skin you wear now
+  - The skin's flat layout, zoomed, with every part outlined. Hovering names the spot ("Head · front (body)") and
+    highlights its mirror twin. Paint the **Body** or the **Outer layer** (hat, jacket, sleeves, pants); the
+    other one is dimmed. The body is always solid; the outer layer can be see-through
+  - Tools: Pencil (B), Eraser (E), Fill (G, stays inside one face), Pick (I, or right-click), Shade (S: left
+    darkens, right lightens). **Mirror** (M) paints the left and right side together. Grid on/off, Undo/Redo
+    (Ctrl+Z / Ctrl+Y)
+  - Colors: the color button (with see-through for the outer layer), a hex box, a palette and recent colors
+  - A live 3D preview beside it, with the outer layer and each body part switchable on and off
+  - **Save to Library**, **Save && Use** and **Export PNG…**. Closing with unsaved changes asks first
+- Toggle buttons (like the editor's tools) show clearly when they're on, in both themes
+
+### Fixed
+- The cape hung forward through the body, so from behind only its edges showed. It now hangs from the shoulders
+  behind you, swung back a little, with its picture the right way round
+- Dragging the 3D model now turns it the way you drag (it turned the opposite way), on the Skins page and in the
+  editor
+- No more underlined letters in Qt's own windows, like the color picker ("Hue", "Red"…). They mark Alt keyboard
+  shortcuts, which still work; Craftd's style just doesn't underline them all the time any more
+
 ## [1.4.0] - 2026-12-07 · Import from the Minecraft Launcher, the Modrinth App and CurseForge
 
 ### Added
@@ -22,6 +225,10 @@ All notable changes to Craftd. Newest first.
   the picture their own launcher shows: the Modrinth App's instance icon, CurseForge's modpack logo (or a picture
   you chose in CurseForge), or the Minecraft Launcher's own picture for an installation. Web logos are kept in
   Craftd's cache, so they show offline too. Change Icon… still wins over all of them
+- **Installing a modpack opens its own window** with the pack's logo, a bar that fills as its mods download
+  ("50 of 164 files"), the file it's on, and Cancel. Cancel stops it and removes what was installed so far. It
+  ends with "Installed …" and Done. Before, the only sign was small text under the Install button
+- Progress bars use the same lighter green as the on/off switch, so their text is readable in Iron too
 
 ### How linked instances from these launchers behave
 - Craftd only reads their records and never writes them. **Rename** and **Edit Instance** change how Craftd plays

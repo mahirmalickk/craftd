@@ -549,8 +549,8 @@ class SettingsDialog(QDialog):
     Appearance previews live; everything else applies on Save. Cancel puts everything back.
     Clearing the cache (Storage) happens right away, since it can't be "un-saved"."""
 
-    PAGES = ["General", "Accounts", "Appearance", "Java", "Memory", "Mods", "Carry Over", "Storage", "Network",
-             "About"]
+    PAGES = ["General", "Accounts", "Skins", "Appearance", "Layout", "Java", "Memory", "Mods", "Carry Over",
+             "Storage", "Network", "About"]
 
     def __init__(self, app: Craftd, themer, parent=None, page: str = "General"):
         super().__init__(parent)
@@ -568,12 +568,13 @@ class SettingsDialog(QDialog):
         self.nav.setObjectName("SettingsNav")
         self.nav.setFixedWidth(190)
         self.pages = QStackedWidget()
-        builders = [self._general, self._accounts, self._appearance, self._java, self._memory, self._mods,
-                    self._carry, self._storage, self._network, self._about]
+        builders = [self._general, self._accounts, self._skins, self._appearance, self._layout, self._java,
+                    self._memory, self._mods, self._carry, self._storage, self._network, self._about]
         for name, build in zip(self.PAGES, builders):
             self.nav.addItem(name)
             self.pages.addWidget(self._page(name, build()))
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.nav.currentRowChanged.connect(self._page_shown)
         self.nav.setCurrentRow(self.PAGES.index(page) if page in self.PAGES else 0)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -635,7 +636,20 @@ class SettingsDialog(QDialog):
     def _open(path: Path) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
+    def _page_shown(self, row: int) -> None:
+        # signed in or switched account on the Accounts page: the Skins page shows that account's skin
+        if self.PAGES[row] == "Skins":
+            acc = self.app.accounts.active()
+            if (acc.uuid if acc else None) != self.skins_panel.shown_for:
+                self.skins_panel.load_current()
+
     # ---- pages -----------------------------------------------------------------------------------
+    def _skins(self) -> QWidget:
+        from .skinpage import SkinsPanel
+        self.skins_panel = SkinsPanel(self.app, self, load=False)  # asks Mojang only once the page is shown
+        self.skins_panel.open_accounts.connect(lambda: self.nav.setCurrentRow(self.PAGES.index("Accounts")))
+        return self.skins_panel
+
     def _accounts(self) -> QWidget:
         from .accounts import AccountsPanel
         self.accounts_panel = AccountsPanel(self.app, self.runner, self)  # changes apply right away
@@ -681,7 +695,18 @@ class SettingsDialog(QDialog):
         data.setWordWrap(True)
         open_data = QPushButton("Open Data Folder")
         open_data.clicked.connect(lambda: self._open(self.app.home))
-        return self._column(self._section("Waitlist"), self.check_waitlist, waitlist_note, "gap",
+        self.backup_worlds = QCheckBox("Back up worlds before changing an instance's Minecraft version")
+        self.backup_worlds.setChecked(self.app.settings.backup_worlds_on_version_change)
+        backup_note = _muted("Opening a world in a newer version upgrades it for good, and an older version can break "
+                             "it. The backups go in the instance's backups folder (the newest 3 per world are kept); "
+                             "restore one from the Worlds tab → Backups….")
+        self.open_log = QCheckBox("Open the game log when a game starts")
+        self.open_log.setChecked(self.app.settings.open_log_on_launch)
+        log_note = _muted("Launching switches to the instance's Logs tab, so you can watch Minecraft start and see "
+                          "any errors as they happen.")
+        return self._column(self._section("Launching"), self.open_log, log_note, "gap",
+                            self._section("Worlds"), self.backup_worlds, backup_note, "gap",
+                            self._section("Waitlist"), self.check_waitlist, waitlist_note, "gap",
                             self._section("Prism Launcher instances folder"), prism_row, prism_note, "gap",
                             self._section("MultiMC instances folder"), mmc_row, mmc_note, "gap",
                             self._section("Craftd's data folder"), data, flow_row(open_data))
@@ -699,7 +724,7 @@ class SettingsDialog(QDialog):
             self.prism_folder.setText(path)
 
     def _appearance(self) -> QWidget:
-        from ..settings import SIDEBAR_SIDES, SYSTEM_THEME_LABEL, SYSTEM_THEME_WHERE, TEXT_SIZES, THEMES
+        from ..settings import SYSTEM_THEME_LABEL, SYSTEM_THEME_WHERE, TEXT_SIZES, THEMES
         self.theme = QComboBox()
         for key, label in THEMES.items():
             self.theme.addItem(label, key)
@@ -711,16 +736,74 @@ class SettingsDialog(QDialog):
         form = QFormLayout()
         form.addRow("Appearance", self.theme)
         form.addRow("Text size", self.size)
-        self.sidebar_side = QComboBox()
-        for key, label in SIDEBAR_SIDES.items():
-            self.sidebar_side.addItem(label, key)
-        self.sidebar_side.setCurrentIndex(max(0, self.sidebar_side.findData(self.app.settings.sidebar_side)))
-        form.addRow("Sidebar", self.sidebar_side)
         return self._column(form, _muted("Changes show up right away. Dark is styled after the block of netherite, "
                                          f"Light after the block of iron. “{SYSTEM_THEME_LABEL}” picks one by "
                                          f"following {SYSTEM_THEME_WHERE}."),
-                            _muted("Sidebar: which side of the window your instances are on (applies when you "
-                                   "Save). You can also drag the smooth stone next to the Craftd logo across."))
+                            _muted("How the window is arranged is on the Layout page."))
+
+    def _layout(self) -> QWidget:
+        """Pick a layout (Craftd, Classic or Rail), then fine-tune it. Applies when you Save."""
+        from ..settings import LAYOUT_NOTES, LAYOUTS, SIDE_SETTING, SIDEBAR_SIDES, TILE_SIZES
+        from .layouts import LayoutCard
+        s = self.app.settings
+        # each layout keeps its own side; the Side box shows the chosen layout's
+        self._sides = {key: getattr(s, attr) for key, attr in SIDE_SETTING.items()}
+        self._side_for = s.layout
+        self.layout_cards: dict[str, LayoutCard] = {}
+        cards = QHBoxLayout()
+        cards.setSpacing(12)
+        group = QButtonGroup(self)
+        for key, label in LAYOUTS.items():
+            card = LayoutCard(key, label, LAYOUT_NOTES[key])
+            group.addButton(card.radio)
+            card.radio.setChecked(key == s.layout)
+            card.radio.toggled.connect(lambda _on: self._layout_chosen())
+            cards.addWidget(card, 1)
+            self.layout_cards[key] = card
+        self.sidebar_side = QComboBox()
+        for key, label in SIDEBAR_SIDES.items():
+            self.sidebar_side.addItem(label, key)
+        self.sidebar_side.setCurrentIndex(max(0, self.sidebar_side.findData(self._sides.get(s.layout, "left"))))
+        self.sidebar_side.setMaximumWidth(260)
+        self.tile_size = QComboBox()
+        for key, label in TILE_SIZES.items():
+            self.tile_size.addItem(label, key)
+        self.tile_size.setCurrentIndex(max(0, self.tile_size.findData(s.tile_size)))
+        self.tile_size.setMaximumWidth(260)
+        self.status_bar = QCheckBox("Status bar (messages at the bottom of the window)")
+        self.status_bar.setChecked(s.status_bar)
+        self.rail_labels = QCheckBox("Names under the rail icons")
+        self.rail_labels.setChecked(s.rail_labels)
+        form = QFormLayout()
+        self.side_label = QLabel("Sidebar side")
+        form.addRow(self.side_label, self.sidebar_side)
+        form.addRow("Instance tiles", self.tile_size)
+        self._layout_chosen()
+        return self._column(_muted("Pick the layout you're used to. Everything works the same way in each; only "
+                                   "where things are changes. Applies when you Save."),
+                            cards, "gap", self._section("Fine-tune"), form, self.status_bar, self.rail_labels,
+                            _muted("In the Craftd layout you can also drag the smooth stone next to the logo "
+                                   "across to move the sidebar."))
+
+    def layout_choice(self) -> str:
+        return next((k for k, c in self.layout_cards.items() if c.radio.isChecked()), "craftd")
+
+    def _side_values(self) -> dict:
+        from ..settings import SIDE_SETTING
+        self._sides[self._side_for] = self.sidebar_side.currentData()
+        return {attr: self._sides[key] for key, attr in SIDE_SETTING.items()}
+
+    def _layout_chosen(self) -> None:
+        key = self.layout_choice()
+        if hasattr(self, "_side_for") and key != self._side_for:  # keep the old one's side, show this one's
+            self._sides[self._side_for] = self.sidebar_side.currentData()
+            self._side_for = key
+            self.sidebar_side.setCurrentIndex(max(0, self.sidebar_side.findData(self._sides[key])))
+        for k, card in self.layout_cards.items():
+            card.set_chosen(k == key)
+        self.side_label.setText({"craftd": "Sidebar side", "classic": "Side panel side",
+                                 "rail": "Rail side"}[key])
+        self.rail_labels.setEnabled(key == "rail")
 
     def _mods(self) -> QWidget:
         s = self.original
@@ -980,11 +1063,17 @@ class SettingsDialog(QDialog):
 
     # ---- saving ----------------------------------------------------------------------------------
     def current(self):
-        from ..settings import Settings
-        return Settings(
+        from dataclasses import replace
+        # start from what's saved, so settings changed elsewhere (like the skin editor's Swap Views) carry over
+        return replace(
+            self.app.settings,
+            layout=self.layout_choice(), tile_size=self.tile_size.currentData(),
+            status_bar=self.status_bar.isChecked(), rail_labels=self.rail_labels.isChecked(),
             theme=self.theme.currentData(), text_scale=self.size.currentData(),
-            sidebar_side=self.sidebar_side.currentData(),
+            **self._side_values(),
             check_waitlist_on_start=self.check_waitlist.isChecked(),
+            backup_worlds_on_version_change=self.backup_worlds.isChecked(),
+            open_log_on_launch=self.open_log.isChecked(),
             prism_folder=self.prism_folder.text().strip(), multimc_folder=self.multimc_folder.text().strip(),
             stable_first=bool(self.builds.currentData()), auto_dependencies=self.auto_deps.isChecked(),
             hide_installed=self.hide_installed.isChecked(),
@@ -1104,6 +1193,8 @@ class EditInstanceDialog(QDialog):
         self.result_instance: Instance | None = None
         self._request = 0
         self.mod_count = len(mod_files(inst.mods_dir)) if inst.mods_dir.is_dir() else 0
+        saves = inst.game_dir / "saves"
+        self.world_count = sum(1 for d in saves.iterdir() if (d / "level.dat").is_file()) if saves.is_dir() else 0
         self.setWindowTitle(f"Edit Instance: {inst.name}")
 
         self.name = QLineEdit(inst.name)
@@ -1175,12 +1266,12 @@ class EditInstanceDialog(QDialog):
         self.loader_version.clear()
         if loader == "vanilla":
             self.loader_version.setEnabled(False)
-            self.version_status.setText("Vanilla Minecraft has no loader.")
+            self._status("Vanilla Minecraft has no loader.")
             self.save_btn.setEnabled(bool(mc))
             return
         self.loader_version.setEnabled(False)
         self.save_btn.setEnabled(False)
-        self.version_status.setText(f"Loading {self.loader.currentText()} versions for Minecraft {mc}…")
+        self._status(f"Loading {self.loader.currentText()} versions for Minecraft {mc}…")
         self._request += 1
         token = self._request
         launcher = self.launcher
@@ -1191,7 +1282,7 @@ class EditInstanceDialog(QDialog):
 
         def failed(msg):
             if token == self._request:
-                self.version_status.setText(f"Couldn't load loader versions: {msg}")
+                self._status(f"Couldn't load loader versions: {msg}")
 
         self.runner.run(lambda p: self.app.loader_versions(loader, mc, launcher), on_done=done, on_error=failed)
 
@@ -1199,7 +1290,7 @@ class EditInstanceDialog(QDialog):
         from ..loaders import default_version
         loader, mc = self.loader.currentData(), self.mc.currentText().strip()
         if not versions:
-            self.version_status.setText(f"{self.loader.currentText()} has no builds for Minecraft {mc} yet.")
+            self._status(f"{self.loader.currentText()} has no builds for Minecraft {mc} yet.")
             return
         for v in versions:
             self.loader_version.addItem(v.label, v.version)
@@ -1211,9 +1302,14 @@ class EditInstanceDialog(QDialog):
         self.loader_version.setCurrentIndex(self.loader_version.findData(pick))
         self.loader_version.setEnabled(True)
         self.save_btn.setEnabled(True)
-        self.version_status.setText(f"{len(versions)} {self.loader.currentText()} builds for Minecraft {mc}. "
+        self._status(f"{len(versions)} {self.loader.currentText()} builds for Minecraft {mc}. "
                                     "Recommended (or newest stable) is picked for you.")
         self._fit()
+
+    def _status(self, text: str) -> None:
+        """The line under the loader version; refit, since a longer line (an error, say) needs more room."""
+        self.version_status.setText(text)
+        self._update_warning()
 
     def _update_warning(self) -> None:
         from ..instances import LOADER_LABELS, loader_family
@@ -1230,6 +1326,14 @@ class EditInstanceDialog(QDialog):
         if self.mod_count and mc and mc != self.inst.game_version and loader != "vanilla":
             notes.append(f"⚠ The mods are for Minecraft {self.inst.game_version}. After saving, use Check for "
                          f"Updates (or Carry Over) to get builds for {mc}.")
+        worlds = self.world_count if mc and mc != self.inst.game_version else 0
+        if worlds:
+            if self.app.order.newer(self.inst.game_version, mc):
+                notes.append(f"⚠ {mc} is older than {self.inst.game_version}. Worlds played in a newer version can "
+                             "break in an older one.")
+            if self.app.settings.backup_worlds_on_version_change:
+                notes.append(f"Your {worlds} world{'' if worlds == 1 else 's'} will be backed up first (Worlds tab → "
+                             "Backups… to restore).")
         self.warning.setText("\n\n".join(notes))
         self.warning_box.setVisible(bool(notes))
         # a wrapped label doesn't report its full height on its own: give it exactly what its lines need
@@ -1271,6 +1375,32 @@ class EditInstanceDialog(QDialog):
                     QMessageBox.StandardButton.Retry | QMessageBox.StandardButton.Cancel)
                 if answer != QMessageBox.StandardButton.Retry:
                     return
+        if mc != self.inst.game_version and self.world_count and self.app.settings.backup_worlds_on_version_change:
+            self._backup_then_apply(name, mc, loader, version)
+            return
+        self._apply(name, mc, loader, version)
+
+    def _backup_then_apply(self, name, mc, loader, version) -> None:
+        """Zip the worlds first (marked "before <version>"), then save the change."""
+        from .. import worlds as worldlib
+        inst = self.inst
+        self.setEnabled(False)
+
+        def done(made):
+            self.setEnabled(True)
+            self.runner.status(f"Backed up {len(made)} world(s) before changing to {mc}")
+            self._apply(name, mc, loader, version)
+
+        def failed(msg):
+            self.setEnabled(True)
+            answer = QMessageBox.warning(self, "Craftd", f"Couldn't back up the worlds:\n\n{msg}\n\nChange the version "
+                                         "anyway?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            if answer == QMessageBox.StandardButton.Yes:
+                self._apply(name, mc, loader, version)
+
+        self.runner.run(lambda p: worldlib.backup_all(inst, f"before {mc}", p), on_done=done, on_error=failed)
+
+    def _apply(self, name, mc, loader, version) -> None:
         try:
             self.result_instance = self.app.manager.edit(self.inst, name, mc, loader, version)
         except (OSError, ValueError) as exc:
@@ -1688,6 +1818,8 @@ class GameDownloadDialog(QDialog):
         self.buttons.clear()
         ok = self.buttons.addButton(QDialogButtonBox.StandardButton.Ok)
         ok.setProperty("primary", True)
+        ok.style().unpolish(ok)
+        ok.style().polish(ok)
         self.buttons.accepted.connect(self.accept)
 
     def _failed(self, message: str) -> None:
@@ -1698,3 +1830,129 @@ class GameDownloadDialog(QDialog):
     def reject(self) -> None:
         self.cancel.set()
         super().reject()
+
+
+class ModpackInstallDialog(QDialog):
+    """Installing a modpack (Browse Modpacks or an .mrpack file): the pack's logo, a bar that fills as its mods
+    download, the file it's on, and Cancel (which removes the half-made instance). Ends with Done."""
+
+    def __init__(self, app: Craftd, runner: Runner, title: str, get_pack, name: str | None = None,
+                 icon=None, parent=None):
+        """get_pack(progress) returns the .mrpack's path (downloading it first if needed)."""
+        import threading
+        from PySide6.QtWidgets import QProgressBar
+        from .. import mrpack
+        super().__init__(parent)
+        self.app = app
+        self.installed: Instance | None = None
+        self.cancel = threading.Event()
+        self.setWindowTitle(f"Installing {title}")
+        self.setMinimumWidth(640)
+
+        self.logo = QLabel()
+        self.logo.setFixedSize(64, 64)
+        self.logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if icon is not None and not icon.isNull():
+            self.logo.setPixmap(icon.scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio,
+                                            Qt.TransformationMode.SmoothTransformation))
+        else:
+            self.logo.hide()
+        self.heading = QLabel(f"Installing {title}")
+        self.heading.setObjectName("DialogTitle")
+        self.heading.setWordWrap(True)
+        top = QHBoxLayout()
+        top.addWidget(self.logo, 0, Qt.AlignmentFlag.AlignTop)
+        top.addWidget(self.heading, 1)
+
+        self.status = _muted("Starting…")
+        self.status.setWordWrap(True)
+        self.bar = QProgressBar()
+        self.bar.setObjectName("DownloadBar")
+        self.bar.setRange(0, 0)  # busy until the pack says how many files it has
+        self.bar.setTextVisible(True)
+        self.bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.steps = _Steps(self)
+        self.steps.moved.connect(self._step)
+        self.note = _muted("Every mod comes from Modrinth and is checked against its SHA-1. Cancel stops it and "
+                           "removes what was installed so far.")
+        self.note.setWordWrap(True)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(top)
+        layout.addWidget(self.status)
+        layout.addWidget(self.bar)
+        layout.addWidget(self.note)
+        layout.addWidget(self.buttons)
+
+        cancel, step = self.cancel, self.steps.moved.emit
+
+        def work(progress):
+            pack = get_pack(progress)
+            if cancel.is_set():
+                raise mrpack.InstallCancelled("Cancelled")
+            inst = mrpack.install(app.manager, app.client, pack, name or None, progress, step=step, cancel=cancel)
+            progress("Getting the modpack's logo…")
+            return inst, mrpack.find_logo(app.client, pack, app.home / "cache" / "logos")
+
+        runner.run(work, on_done=self._done, on_error=self._failed, progress=self._progress)
+
+    def _progress(self, text: str) -> None:
+        if not self.cancel.is_set():
+            self.status.setText(text)
+
+    def _step(self, done: int, total: int) -> None:
+        if self.cancel.is_set():
+            return
+        self.bar.setRange(0, max(total, 1))
+        self.bar.setValue(done if total else 1)
+        self.bar.setFormat(f"{done} of {total} files" if total else "%p%")
+
+    def _done(self, result) -> None:
+        inst, logo = result
+        if logo:
+            try:
+                self.app.folders.set_instance_icon(inst.id, logo)
+            except OSError:
+                pass
+        if self.cancel.is_set():  # finished just as Cancel was pressed: it's installed anyway
+            self.installed = inst
+            return
+        self.installed = inst
+        if logo and self.logo.isHidden():
+            from PySide6.QtGui import QPixmap
+            pm = QPixmap(str(logo))
+            if not pm.isNull():
+                self.logo.setPixmap(pm.scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio,
+                                              Qt.TransformationMode.SmoothTransformation))
+                self.logo.show()
+        self.bar.setRange(0, max(self.bar.maximum(), 1))
+        self.bar.setValue(self.bar.maximum())
+        self.heading.setText(f"Installed {inst.name}")
+        self.status.setText("Ready to play: select it and press ▶ Launch.")
+        self.note.hide()
+        self.buttons.clear()
+        done = self.buttons.addButton("Done", QDialogButtonBox.ButtonRole.AcceptRole)
+        done.setProperty("primary", True)
+        done.style().unpolish(done)  # the property arrived after the style was applied: apply it again
+        done.style().polish(done)
+        done.setDefault(True)
+        self.buttons.accepted.connect(self.accept)
+
+    def _failed(self, message: str) -> None:
+        if self.cancel.is_set():
+            return
+        self.bar.setRange(0, 1)
+        self.bar.setValue(0)
+        self.bar.setFormat("Stopped")
+        self.status.setText(f"Couldn't install the modpack: {message}")
+        self.buttons.clear()
+        self.buttons.addButton(QDialogButtonBox.StandardButton.Close)
+        self.buttons.rejected.connect(super().reject)
+
+    def reject(self) -> None:
+        if self.installed is None:
+            self.cancel.set()  # the worker stops before the next file and removes the half-made instance
+        super().reject()
+

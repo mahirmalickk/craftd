@@ -230,6 +230,22 @@ class ElidedLabel(QLabel):
         QLabel.setText(self, self.fontMetrics().elidedText(self._full, self._mode, max(0, self.width())))
 
 
+class FittedLabel(ElidedLabel):
+    """An ElidedLabel that asks for its whole text's width, so it shows in full when there's room and only
+    shortens when there isn't (the status bar's playtime)."""
+
+    def __init__(self, text: str = "", mode: Qt.TextElideMode = Qt.TextElideMode.ElideLeft):
+        super().__init__(text, mode)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:
+        return QSize(self.fontMetrics().horizontalAdvance(self._full) + 12, super().sizeHint().height())
+
+
 class SwapRow(QStackedWidget):
     """Rows that take turns in one spot (the buttons, and the bar that replaces them while things are selected).
 

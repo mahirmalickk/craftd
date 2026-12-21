@@ -169,11 +169,12 @@ def test_problems_bar_crash_tab_and_waitlisted(qapp, app, fake, setup_262, boxes
     titles = [win.mods_tab.table.item(r, 1).text() for r in range(win.mods_tab.table.rowCount())]
     assert "⚠ Needslib" in titles
     # Crash Help: badge until opened, then the explanation
-    idx = win.tabs.indexOf(win.crash_tab)
-    assert win.tabs.tabText(idx) == "Crash Help ●"
-    win.tabs.setCurrentWidget(win.crash_tab)
+    idx = win.tabs.indexOf(win.logs_tab)  # 1.6.3: Crash Help is in the Logs tab
+    assert win.tabs.tabText(idx) == "Logs ●" and win.logs_tab.crash_chip.text() == "Crash Help ●"
+    win.tabs.setCurrentWidget(win.logs_tab)
+    win.logs_tab.crash_chip.click()
     settle(qapp, win)
-    assert win.tabs.tabText(idx) == "Crash Help"
+    assert win.tabs.tabText(idx) == "Logs" and win.logs_tab.crash_chip.text() == "Crash Help"
     assert win.crash_tab.title.text() == "Sodium doesn't fit this NeoForge version"
     # Carry Over: YACL is already waitlisted -> labeled, unticked, not selectable
     win.tabs.setCurrentWidget(win.carry_tab)
