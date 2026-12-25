@@ -148,13 +148,17 @@ class ModsTab(QWidget):
         self.update_btn.hide()
         self.refresh_btn = QPushButton("Refresh")
         self.refresh_btn.clicked.connect(self.reload)
+        self.export_btn = QPushButton("Export List…")
+        self.export_btn.setToolTip("The mod list as text, Markdown, HTML or CSV, to paste or save")
+        self.export_btn.clicked.connect(self.export_list)
         self.count = QLabel()
         self.count.setObjectName("Muted")
 
         buttons_page = QWidget()
         buttons = QHBoxLayout(buttons_page)
         buttons.setContentsMargins(0, 0, 0, 0)
-        buttons.addWidget(flow_row(self.add_btn, self.file_btn, self.check_btn, self.update_btn, self.refresh_btn), 1)
+        buttons.addWidget(flow_row(self.add_btn, self.file_btn, self.check_btn, self.update_btn, self.refresh_btn,
+                                   self.export_btn), 1)
         buttons.addWidget(self.count, 0, Qt.AlignmentFlag.AlignTop)
 
         # While mods are checked, the buttons give way to what you can do with them (same spot: nothing jumps)
@@ -216,12 +220,19 @@ class ModsTab(QWidget):
         enabled = bool(inst and inst.loader != "vanilla")
         for b in (self.add_btn, self.file_btn, self.check_btn, self.refresh_btn):
             b.setEnabled(enabled)
+        self.export_btn.setEnabled(False)  # once the mods are in
         if inst:
             self.reload()
 
     def retheme(self) -> None:
         if self.inst and self.mods:
             self._fill(self.inst, self.mods)
+
+    def export_list(self) -> None:
+        """Export List…: the mods as text to copy or save (1.6.4)."""
+        from .exportlist import ExportModListDialog
+        if self.inst and self.mods:
+            ExportModListDialog(self.app, self.inst, list(self.mods), self).exec()
 
     def reload(self) -> None:
         """Rescan the mods folder. One scan at a time: asking again mid-scan runs one more scan afterwards,
@@ -282,6 +293,7 @@ class ModsTab(QWidget):
         if not self.inst or inst.id != self.inst.id:
             return  # the user switched instances while we were scanning
         self.mods = mods
+        self.export_btn.setEnabled(bool(mods))
         self.table.set_mods(mods)
         bad_files = {}
         for issue in self.issues:

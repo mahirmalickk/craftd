@@ -3,6 +3,7 @@ the window owns the shared pieces and everything they do."""
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -206,6 +207,10 @@ class MainWindow(QMainWindow):
         self.runner.run(lambda p: app.refresh_game_versions(), on_error=lambda _: None)
         if app.settings.check_waitlist_on_start:
             self._check_waitlists()
+        self._find_old_modpacks()
+        self.setAcceptDrops(True)  # modpacks, instance zips, mods, packs and worlds (1.6.4)
+        from .dropzone import DropOverlay
+        self.drop_overlay = DropOverlay(self)
 
     # ---- layouts (Settings → Layout) --------------------------------------------------------------------
     SHARED = ("section", "back_btn", "list", "search", "settings_btn", "account_btn", "title", "subtitle",
@@ -235,6 +240,105 @@ class MainWindow(QMainWindow):
                 getattr(self, method)()
                 return True
         return super().eventFilter(obj, event)
+
+    # ---- dropping files onto the window (1.6.4) ---------------------------------------------------------
+    def dragEnterEvent(self, event) -> None:
+        from ..dropped import classify
+        from .dropzone import dropped_paths, hint
+        paths = dropped_paths(event)
+        if not paths:
+            return
+        self._dragged = [classify(p) for p in paths]
+        text, ok = hint(self._dragged, self.current())
+        self.drop_overlay.show_hint(text, ok)
+        event.acceptProposedAction()
+
+    def dragMoveEvent(self, event) -> None:
+        event.acceptProposedAction()
+
+    def dragLeaveEvent(self, event) -> None:
+        self.drop_overlay.hide()
+
+    def dropEvent(self, event) -> None:
+        from ..dropped import classify
+        from .dropzone import dropped_paths
+        self.drop_overlay.hide()
+        items = [classify(p) for p in dropped_paths(event)]
+        if items:
+            event.acceptProposedAction()
+            self.add_dropped(items)
+
+    def add_dropped(self, items) -> None:
+        """Do the right thing with each dropped file."""
+        from .dropzone import NEEDS_INSTANCE
+        inst = self.current()
+        by_kind: dict[str, list] = {}
+        for d in items:
+            by_kind.setdefault(d.kind, []).append(d.path)
+        notes = []
+        if by_kind.keys() & NEEDS_INSTANCE and inst is None:
+            QMessageBox.information(self, "Craftd", "Select an instance first, then drop the files on Craftd again.")
+            return
+        if "mod" in by_kind:
+            if inst.loader == "vanilla":
+                notes.append(f"{inst.name} is Vanilla, so it can't use mods. Drop them on a Fabric, Quilt, NeoForge "
+                             "or Forge instance.")
+            else:
+                self.shell.focus_tabs(self.mods_tab)
+                self.mods_tab.add_files([str(p) for p in by_kind["mod"]])
+        for kind, section in (("resourcepack", self.packs_tab.resourcepacks), ("shaderpack", self.packs_tab.shaders)):
+            if kind in by_kind:
+                self.shell.focus_tabs(self.packs_tab)
+                section.add_files([str(p) for p in by_kind[kind]])
+        if "world" in by_kind:
+            self._import_worlds(inst, by_kind["world"])
+        for path in by_kind.get("instance", []):
+            self._import_instance_zip(path)
+        if "curseforge" in by_kind:
+            notes.append("CurseForge modpacks need CurseForge support, which comes in Craftd 1.7.0. For now, install "
+                         "it in the CurseForge app or Prism, then bring it in with Import from.")
+        if "datapack" in by_kind:
+            notes.append("Data packs go inside a world: in the Worlds tab, pick the world, press Show in Folder and "
+                         "put the file in its datapacks folder.")
+        if "unknown" in by_kind:
+            notes.append("Craftd doesn't know what to do with: " + ", ".join(p.name for p in by_kind["unknown"])
+                         + ". It takes modpacks (.mrpack), Prism/MultiMC instance zips, mods (.jar), resource packs, "
+                           "shaders and worlds.")
+        if notes:
+            QMessageBox.information(self, "Craftd", "\n\n".join(notes))
+        for path in by_kind.get("modpack", []):  # last: each opens its own window
+            self.import_mrpack(str(path))
+
+    def _import_worlds(self, inst: Instance, paths) -> None:
+        from .. import worlds as worldlib
+
+        def work(progress):
+            return [worldlib.import_world(p, inst, progress).name for p in paths]
+
+        def done(names):
+            self.statusBar().showMessage(f"Added {', '.join(names)} to {inst.name}", 8000)
+            self.shell.focus_tabs(self.worlds_tab)
+            self.worlds_tab.reload()
+
+        self.runner.run(work, on_done=done,
+                        on_error=lambda msg: QMessageBox.warning(self, "Craftd", f"Couldn't add the world: {msg}"))
+
+    def _import_instance_zip(self, path: Path) -> None:
+        from ..dropped import import_instance_zip
+
+        def done(new):
+            self.refresh_instances(select_id=new.id)
+            self.statusBar().showMessage(f"Added {new.name} from {path.name}", 8000)
+
+        self.runner.run(lambda p: import_instance_zip(self.app.manager, path, self.app.home / "tmp", p), on_done=done,
+                        on_error=lambda msg: QMessageBox.warning(self, "Craftd", f"Couldn't bring in {path.name}: "
+                                                                               f"{msg}"))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        overlay = getattr(self, "drop_overlay", None)
+        if overlay is not None and overlay.isVisible():
+            overlay.setGeometry(self.rect().adjusted(24, 24, -24, -24))
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape and not event.modifiers():
@@ -629,6 +733,10 @@ class MainWindow(QMainWindow):
         if inst:
             self.title.setText(inst.name)
             kind = f"Linked {inst.launcher_label} instance" if inst.linked else "Craftd instance"
+            from ..packupdate import load_record
+            pack = load_record(inst)
+            if pack:
+                kind = f"{pack.name} {pack.version}".strip() + " modpack"
             played = duration(self.app.activity.played(inst, self._running_since(inst)))
             played = f"Played {played}" if played else "Not played yet"
             self.subtitle.setText(f"Minecraft {inst.game_version} · {inst.loader_text} · {kind} · {played} · "
@@ -936,6 +1044,10 @@ class MainWindow(QMainWindow):
         menu.addAction("Open Folder", self.open_folder)
         menu.addAction("Copy Instance…", self.copy_instance)
         menu.addAction("Share Instance…", self.share_instance)
+        menu.addAction("Create Desktop Shortcut", lambda: self.create_shortcut(inst))
+        from ..packupdate import load_record
+        if load_record(inst) is not None:
+            menu.addAction("Update Modpack…", lambda: self.update_modpack(inst))
         menu.addAction(f"Download Game Files ({inst.game_version})", self.download_game_files)
         menu.addSeparator()
         menu.addAction("Change Icon…", lambda: self.change_icon("instance", inst.id))
@@ -1001,6 +1113,95 @@ class MainWindow(QMainWindow):
         if inst.id in self.running:
             return
         self.launch(inst, join=join)
+
+    def handle_message(self, message: str) -> None:
+        """From a second Craftd start (gui/single.py): come to the front, and launch an instance for a shortcut."""
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        if not message.startswith("launch "):
+            return
+        inst_id = message[len("launch "):].strip()
+        inst = self.app.manager.get(inst_id)
+        if inst is None:
+            QMessageBox.information(self, "Craftd", "The instance this shortcut was made for isn't in Craftd anymore. "
+                                    "You can delete the shortcut.")
+            return
+        self.refresh_instances(select_id=inst.id)
+        if inst.id in self.running:
+            self.statusBar().showMessage(f"{inst.name} is already running", 6000)
+            return
+        if QApplication.activeModalWidget() is not None:
+            self.statusBar().showMessage(f"Close the open window first, then launch {inst.name}", 8000)
+            return
+        self.launch(inst)
+
+    def create_shortcut(self, inst: Instance | None = None) -> None:
+        """Create Desktop Shortcut: double-click it to launch this instance (1.6.4)."""
+        from PySide6.QtCore import QStandardPaths
+        from .. import shortcuts
+        inst = inst or self.current()
+        if not inst:
+            return
+        desktop = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
+                       or shortcuts.default_desktop())
+        folder = self.app.home / "shortcuts"
+        folder.mkdir(parents=True, exist_ok=True)
+        windows = sys.platform.startswith("win")
+        icon = folder / f"{shortcuts.file_name(inst.id)}.{'ico' if windows else 'png'}"
+        pm = self.instance_pixmap(inst, 256)
+        if pm.isNull() or not pm.save(str(icon), "ICO" if windows else "PNG"):
+            fallback = ICON_FILE.with_suffix(".ico") if windows else ICON_FILE
+            icon = fallback if fallback.is_file() else None
+        try:
+            path = shortcuts.create(inst, desktop, icon)
+        except (OSError, subprocess.SubprocessError) as exc:
+            QMessageBox.warning(self, "Craftd", f"Couldn't make the shortcut: {exc}")
+            return
+        self.statusBar().showMessage(f"Made {path.name} on your desktop: double-click it to play {inst.name}", 10000)
+
+    def update_modpack(self, inst: Instance | None = None) -> None:
+        """Update Modpack…: a newer version of the Modrinth modpack this instance came from (1.6.4)."""
+        from ..packupdate import load_record
+        from .packupdate import UpdateModpackDialog
+        inst = inst or self.current()
+        rec = load_record(inst) if inst else None
+        if not inst or rec is None:
+            return
+        if not rec.updatable:
+            QMessageBox.information(self, "Craftd", f"{rec.name} isn't on Modrinth (it was made with Share Instance "
+                                    "or by hand), so there's nowhere to get a newer version from.")
+            return
+        dlg = UpdateModpackDialog(self.app, self.runner, inst, rec, running=inst.id in self.running, parent=self)
+        dlg.finished.connect(lambda _r: self.refresh_instances(select_id=inst.id))
+        dlg.exec()
+        if dlg.updated is not None:
+            self.statusBar().showMessage(f"Updated {inst.name} to {rec.name} "
+                                         f"{(load_record(dlg.updated) or rec).version}", 8000)
+
+    def _find_old_modpacks(self) -> None:
+        """Modpacks installed before 1.6.4 have no record of where they came from: look for their .mrpack in the
+        download cache (in the background), so Update Modpack works for them too."""
+        from ..packupdate import adopt, record_path
+        cache = self.app.home / "cache" / "modpacks"
+        if not cache.is_dir() or not any(cache.glob("*.mrpack")):
+            return
+        todo = [i for i in self.app.manager.list()
+                if i.kind == "craftd" and not record_path(i).exists() and i.mods_dir.is_dir()
+                and any(i.mods_dir.iterdir())]
+        if not todo:
+            return
+
+        def work(_p):
+            return [i.id for i in todo if adopt(i, self.app.client, cache) is not None]
+
+        def done(found):
+            if found and self.current() and self.current().id in found:
+                self._show(self.current())
+
+        self.runner.run(work, on_done=done, on_error=lambda _m: None)
 
     def change_version(self) -> None:
         inst = self.current()
@@ -1352,11 +1553,21 @@ def run() -> int:
         qt_app.setWindowIcon(QIcon(str(ICON_FILE)))
     from ..log import setup
     from ..paths import data_dir
+    from ..shortcuts import launch_arg
+    from .single import SingleCraftd, hand_off, server_name
+    launch_id = launch_arg(sys.argv[1:])  # started by a desktop shortcut
+    name = server_name(data_dir())
+    if hand_off(name, f"launch {launch_id}" if launch_id else "show"):
+        return 0  # Craftd is already open: that window takes it from here
     setup(data_dir())
     core = Craftd()
     themer = ThemeManager(qt_app, core.settings)
     themer.apply()
     window = MainWindow(core, themer)
+    single = SingleCraftd(name, window)
+    single.message.connect(window.handle_message)
     window.fit_to_screen()
     window.show()
+    if launch_id:
+        QTimer.singleShot(400, lambda: window.handle_message(f"launch {launch_id}"))
     return qt_app.exec()

@@ -18,6 +18,7 @@ from ..core import Craftd
 from ..instance_settings import MAX_SIZE, MIN_SIZE, InstanceSettings
 from ..instances import Instance
 from ..settings import MAX_MEMORY_MB, MIN_MEMORY_MB
+from .widgets import WrapCheckBox
 
 SIZES = [(854, 480), (1280, 720), (1600, 900), (1920, 1080), (2560, 1440)]
 
@@ -58,7 +59,7 @@ class InstanceSettingsDialog(QDialog):
             body.append(_muted("⚠ The game is running: changes apply the next time it starts."))
 
         # ---- Java
-        self.java_own = QCheckBox("Use Craftd's Java settings")
+        self.java_own = WrapCheckBox("Use Craftd's Java settings")
         self.java_own.setChecked(not s.java)
         self.java_path = QLineEdit(s.java_path)
         self.java_path.setPlaceholderText("Automatic: Mojang's Java for this Minecraft version")
@@ -77,7 +78,7 @@ class InstanceSettingsDialog(QDialog):
         self.java_own.toggled.connect(self._update)
 
         # ---- memory
-        self.mem_own = QCheckBox("Use Craftd's memory settings")
+        self.mem_own = WrapCheckBox("Use Craftd's memory settings")
         self.mem_own.setChecked(not s.memory)
         self.max_mem = QSpinBox()
         self.max_mem.setRange(MIN_MEMORY_MB, MAX_MEMORY_MB)
@@ -99,7 +100,7 @@ class InstanceSettingsDialog(QDialog):
         self.max_mem.valueChanged.connect(self._update)
 
         # ---- game window
-        self.window_default = QCheckBox("Minecraft's default size")
+        self.window_default = WrapCheckBox("Minecraft's default size")
         self.window_default.setChecked(not s.window)
         self.width_box = QSpinBox()
         self.width_box.setRange(MIN_SIZE, MAX_SIZE)
@@ -126,7 +127,7 @@ class InstanceSettingsDialog(QDialog):
         self._match_preset()
 
         # ---- commands
-        self.cmd_on = QCheckBox("Run commands for this instance")
+        self.cmd_on = WrapCheckBox("Run commands for this instance")
         self.cmd_on.setChecked(s.commands)
         self.pre_launch = QLineEdit(s.pre_launch)
         self.pre_launch.setPlaceholderText("e.g. a script that syncs your worlds")

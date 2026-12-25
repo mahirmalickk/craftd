@@ -297,8 +297,9 @@ def prune_automatic(inst, world: World, keep: int = 3) -> list[Path]:
     return removed
 
 
-def restore(backup_path: Path, inst, progress: Progress = _noop) -> Path:
-    """Unzip a backup as a new world next to the others ("<name> (restored)"); nothing is overwritten."""
+def restore(backup_path: Path, inst, progress: Progress = _noop, suffix: str = " (restored)") -> Path:
+    """Unzip a backup as a new world next to the others ("<name> (restored)"); nothing is overwritten.
+    Also adds a world from any zip (suffix ""): one with level.dat at the top, or in a single folder."""
     import zipfile
     saves = inst.game_dir / "saves"
     saves.mkdir(parents=True, exist_ok=True)
@@ -314,7 +315,7 @@ def restore(backup_path: Path, inst, progress: Progress = _noop) -> Path:
             top, strip = backup_path.stem, 0
         else:
             raise ValueError("This zip isn't a world backup (there's no level.dat in it).")
-        target = _free_folder(saves, f"{top} (restored)")
+        target = _free_folder(saves, f"{top}{suffix}")
         tmp = saves / (target.name + ".craftd-restoring")
         shutil.rmtree(tmp, ignore_errors=True)
         progress(f"Restoring {top}…")
@@ -332,9 +333,24 @@ def restore(backup_path: Path, inst, progress: Progress = _noop) -> Path:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
     world = read_world(target, size=False)
-    if world is not None and world.readable:
-        rename(world, f"{world.name} (restored)")
+    if suffix and world is not None and world.readable:
+        rename(world, f"{world.name}{suffix}")
     return target
+
+
+def import_world(src: Path, inst, progress: Progress = _noop) -> Path:
+    """Add a world to the instance from a zip or a world folder (dropped onto Craftd). Never overwrites: a name
+    that's taken gets (2), (3)…"""
+    if src.is_dir():
+        if not (src / "level.dat").is_file():
+            raise ValueError(f"{src.name} isn't a world (there's no level.dat in it).")
+        saves = inst.game_dir / "saves"
+        saves.mkdir(parents=True, exist_ok=True)
+        target = _free_folder(saves, src.name)
+        progress(f"Copying {src.name}…")
+        shutil.copytree(src, target, ignore=shutil.ignore_patterns("session.lock"))
+        return target
+    return restore(src, inst, progress, suffix="")
 
 
 def backup_all(inst, reason: str, progress: Progress = _noop, keep: int = 3) -> list[Path]:

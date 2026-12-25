@@ -165,7 +165,7 @@ def test_a_game_session_is_recorded(app, three):
     win._check_games()  # closed
     assert a.id not in win.running and app.activity.played(a) >= 95 * 60
     assert "played 1h 35m" in win.statusBar().currentMessage()
-    assert "Played 1h 35m" in win.subtitle.fullText() and "last played today" in win.played_text(a)
+    assert "Played 1h 35m" in win.subtitle.fullText() and f"last played {when(app.activity.last_played(a))}" in win.played_text(a)
     assert win.playtime_label.fullText().endswith("Total playtime: 3h 35m")  # + Prism's 2h
 
 
@@ -180,15 +180,16 @@ def test_closing_craftd_mid_game_keeps_the_time(app, three):
 def test_playtime_in_each_layout(app, three):
     a, b, linked = three
     app.activity.finished(a.id, time.time() - 3 * HOUR, time.time() - HOUR)
+    day = when(app.activity.last_played(a))  # "today", or "yesterday" when the test runs just after midnight
     win = window(app, "classic")
     win.refresh_instances(select_id=a.id)
-    assert win.shell.played.text() == "Played 2h 0m\nlast played today"
+    assert win.shell.played.text() == f"Played 2h 0m\nlast played {day}"
     win.refresh_instances(select_id=b.id)
     assert win.shell.played.text() == "Not played yet"
     app.settings.layout = "rail"
     win.apply_layout()
     played = {win.list.item(i).data(ENTRY_ROLE)[1]: win.list.item(i).data(PLAYED_ROLE) for i in range(win.list.count())}
-    assert played[a.id] == "2h 0m · today" and played[linked.id] == "2h 0m · 3 days ago" and played[b.id] == ""
+    assert played[a.id] == f"2h 0m · {day}" and played[linked.id] == "2h 0m · 3 days ago" and played[b.id] == ""
     tips = {win.list.item(i).data(ENTRY_ROLE)[1]: win.list.item(i).toolTip() for i in range(win.list.count())}
     assert "Played 2h 0m · last played 3 days ago" in tips[linked.id]
     win.grab()

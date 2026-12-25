@@ -48,7 +48,7 @@ py -m venv .venv
 ```
 ✅ *Checkpoint:* ends with `Successfully installed ...`, no red `ERROR`.
 
-**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `425 passed`.
+**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `448 passed`.
 
 **5. Start Craftd:** `.venv\Scripts\python -m craftd` — afterwards just double-click `Craftd.bat`.
 If SmartScreen warns, click **More info → Run anyway**.
@@ -102,7 +102,7 @@ pip install -r requirements.txt
 ```bash
 pytest -q
 ```
-✅ *Checkpoint:* `425 passed`. The tests use a fake Modrinth, Mojang and Microsoft/Xbox/Minecraft servers, so they don't need internet.
+✅ *Checkpoint:* `448 passed`. The tests use a fake Modrinth, Mojang and Microsoft/Xbox/Minecraft servers, so they don't need internet.
 
 **5. Start Craftd**
 ```bash
@@ -236,6 +236,16 @@ Click **Browse Modpacks** in the sidebar to search Modrinth's modpacks (filter b
 by downloads, follows, updates). Pick a version and a name, then **Install**: Craftd downloads the pack, every mod in
 it (each checked against its SHA-1), and its settings into a new Craftd instance, ready to launch, with the pack's
 logo as its icon. A window shows the progress (with Cancel, which removes the half-installed instance). Packs for every loader (Fabric, Quilt, NeoForge, Forge) are listed.
+
+### Updating a modpack
+
+Right-click a modpack instance → **Update Modpack…**. Pick a newer version, read the changelog of every version in
+between, and check **What changes** before pressing **Update**. New builds of the pack's mods are downloaded, mods
+it dropped are removed and its new settings are copied in; if the pack moves to a new Minecraft or loader version,
+the instance does too (with your worlds backed up first). What's yours stays yours: mods you added, files you
+changed, mods you deleted or turned off. Anything replaced or removed is copied to the instance's
+`craftd-update-backup` folder first. This works for modpacks installed with Craftd 1.6.4 or newer, and for older ones
+whose download Craftd still has.
 
 ## Sharing an instance
 
@@ -449,6 +459,24 @@ favorites first.
 | Delete | Delete or unlink it |
 | Esc | Back: out of a search, a folder, or an instance's page (Rail) |
 
+## Dropping files, desktop shortcuts and the mod list
+
+Drag files onto Craftd's window. A dashed panel says what will happen:
+
+| Drop | What happens |
+|---|---|
+| A modpack (`.mrpack`) | Installed as a new instance |
+| A Prism or MultiMC instance export (`.zip`) | A new Craftd instance with its mods, worlds and settings |
+| Mods (`.jar`) | Added to the selected instance |
+| Resource packs or shaders (`.zip`) | Added to the selected instance |
+| A world (`.zip` or folder) | Added to the selected instance's worlds |
+
+Right-click an instance → **Create Desktop Shortcut** puts a shortcut with its icon on your desktop: double-click it
+to launch that instance. If Craftd is already open, that window launches it (starting Craftd twice never opens two).
+
+In the Mods tab, **Export List…** gives the mod list as Markdown (Discord, GitHub), plain text, HTML or CSV, to copy
+or save.
+
 ## Worlds, servers, screenshots and notes
 
 Each instance has a **Worlds** tab, a **Screenshots** tab and a **Notes** tab. They load the first time you open
@@ -549,6 +577,10 @@ craftd/
   instances.py    Linked Prism/MultiMC instances (+ Craftd-only ones from before 1.1): rename, copy, delete, move
   launchers.py    Prism/MultiMC on disk: each launcher's game-folder rule, creating instances inside them
   mrpack.py       Modrinth modpacks (.mrpack): installing, and Share Instance
+  packupdate.py   Update Modpack: what the pack put in an instance (craftd-modpack.json), planning and updating
+  modlist_export.py  Export List: the mod list as Markdown, text, HTML or CSV
+  dropped.py      Files dropped on the window: what each one is; Prism/MultiMC instance zips
+  shortcuts.py    Desktop shortcuts (.lnk, .desktop, .command) and --launch
   nbt.py          Minecraft's NBT format: reads and writes level.dat and servers.dat exactly
   worlds.py       Worlds: details from level.dat, rename, copy, backups and restore; Carry Over's same-or-newer rule
   servers.py      The multiplayer server list (servers.dat)
@@ -583,8 +615,9 @@ craftd/
                   modlist.py is the Mods list, pixelart.py the switch, trash can and gear art;
                   skinview.py the 3D skin model, skinpage.py and skineditor.py the Skins page and editor;
                   layouts.py the Craftd, Classic and Rail layouts; worldtabs.py the Worlds, Screenshots and Notes tabs;
-                  logtab.py the Logs tab; instsettings.py Instance Settings
-tests/            Fake Modrinth + fake sign-in servers + 425 tests (engine and GUI)
+                  logtab.py the Logs tab; instsettings.py Instance Settings; packupdate.py Update Modpack;
+                  exportlist.py Export List; dropzone.py dropping files; single.py one Craftd at a time
+tests/            Fake Modrinth + fake sign-in servers + 448 tests (engine and GUI)
 ```
 Craftd's data (instances list, settings, cache, waitlists) lives in `%APPDATA%\Craftd` on Windows and
 `~/Library/Application Support/Craftd` on macOS. Set `CRAFTD_HOME` to use a different folder.
@@ -610,6 +643,7 @@ point); `tools/make_icon.py` and `tools/make_pixel_extras.py` rebuild the icons 
 - ✅ Playtime, Play Last, pins and keyboard shortcuts (1.6.1)
 - ✅ Worlds with backups, servers, screenshots and notes (1.6.2)
 - ✅ The game log, Instance Settings, Launch As, and playing a world or server straight away (1.6.3)
+- ✅ Modpack updates, Export List, dropping files on the window, desktop shortcuts (1.6.4)
 - Update notifications for new Craftd versions
 
 **Later**

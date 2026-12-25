@@ -110,6 +110,7 @@ def test_right_click_edit_in_window(qapp, app, tmp_path, monkeypatch):
     assert [a.text() for a in menu.actions() if a.text()] == ["26.3", "▶ Launch", "Pin to Top", "Edit Instance…", "Instance Settings…", "Rename…",
                                                               "Open Folder",
                                                               "Copy Instance…", "Share Instance…",
+                                                              "Create Desktop Shortcut",
                                                               "Download Game Files (26.3)",
                                                               "Change Icon…", "Move to Folder",
                                                               "Unlink from Craftd", "Delete…"]

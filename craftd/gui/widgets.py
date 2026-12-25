@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
-from PySide6.QtWidgets import QLabel, QLayout, QSizePolicy, QStackedWidget, QStyle, QStyledItemDelegate, QWidget
+from PySide6.QtWidgets import (QCheckBox, QLabel, QLayout, QSizePolicy, QStackedWidget, QStyle, QStyledItemDelegate,
+                               QStyleOptionButton, QWidget)
 
 from . import theme
 
@@ -271,3 +272,77 @@ class SwapRow(QStackedWidget):
         hint = super().minimumSizeHint()
         return QSize(hint.width(), self._height(self.width() if self.width() > 50 else hint.width()))
 
+
+
+class WrapCheckBox(QCheckBox):
+    """A checkbox whose text wraps onto more lines when the window is narrow, instead of pushing everything wider
+    (1.6.4: Settings → General cut its text off). Everything else works like a QCheckBox."""
+
+    GAP = 8  # between the box and the text (theme: QCheckBox spacing)
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(text, parent)
+        policy = self.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Preferred)
+        policy.setVerticalPolicy(QSizePolicy.Policy.Preferred)  # a checkbox is Fixed: it couldn't get taller
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def _indicator(self) -> QSize:
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        rect = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, opt, self)
+        return rect.size()
+
+    def shown_text(self) -> str:
+        """The text as Qt shows it: "&&" is an "&", a single "&" marks a shortcut key."""
+        return self.text().replace("&&", "\0").replace("&", "").replace("\0", "&")
+
+    def _text_rect(self, width: int) -> QRect:
+        left = self._indicator().width() + self.GAP
+        return QRect(left, 0, max(width - left, 20), 100000)
+
+    def _text_height(self, width: int) -> int:
+        fm = self.fontMetrics()
+        r = fm.boundingRect(self._text_rect(width), int(Qt.TextFlag.TextWordWrap), self.shown_text())
+        return r.height()
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return max(self._indicator().height(), self._text_height(width)) + 2
+
+    def sizeHint(self) -> QSize:
+        fm = self.fontMetrics()
+        w = self._indicator().width() + self.GAP + fm.horizontalAdvance(self.shown_text()) + 4
+        return QSize(w, self.heightForWidth(w))
+
+    def minimumSizeHint(self) -> QSize:
+        fm = self.fontMetrics()
+        longest = max((fm.horizontalAdvance(word) for word in self.shown_text().split()), default=0)
+        w = self._indicator().width() + self.GAP + min(longest, 160) + 4
+        return QSize(w, self._indicator().height())
+
+    def hitButton(self, pos: QPoint) -> bool:
+        return self.rect().contains(pos)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        opt.text = ""
+        ind = self._indicator()
+        first_line = self.fontMetrics().height()
+        opt.rect = QRect(0, max(0, (first_line - ind.height()) // 2) + 1, ind.width(), ind.height())
+        self.style().drawPrimitive(QStyle.PrimitiveElement.PE_IndicatorCheckBox, opt, painter, self)
+        painter.setPen(self.palette().color(self.foregroundRole()) if self.isEnabled()
+                       else QColor(theme.color("faint")))
+        painter.setFont(self.font())
+        painter.drawText(self._text_rect(self.width()), int(Qt.TextFlag.TextWordWrap), self.shown_text())
+        if self.hasFocus():
+            r = self.fontMetrics().boundingRect(self._text_rect(self.width()), int(Qt.TextFlag.TextWordWrap),
+                                                self.shown_text())
+            painter.setPen(QColor(theme.color("accent")))
+            painter.drawLine(r.left(), r.bottom() + 1, r.right(), r.bottom() + 1)
+        painter.end()

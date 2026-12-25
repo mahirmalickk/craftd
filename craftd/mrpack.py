@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import time
 import zipfile
 from dataclasses import dataclass, field
@@ -108,21 +107,42 @@ def read_index(pack: Path) -> PackIndex:
                      loader_version=loader_version, files=files, skipped_server_only=server_only)
 
 
-def _extract_overrides(zf: zipfile.ZipFile, game_dir: Path) -> int:
-    count = 0
-    for prefix in ("overrides/", "client-overrides/"):  # client-overrides win, so they go second
+def override_entries(zf: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
+    """{path in the game folder: zip entry} for the pack's overrides; client-overrides win over overrides."""
+    out: dict[str, zipfile.ZipInfo] = {}
+    for prefix in ("overrides/", "client-overrides/"):
         for info in zf.infolist():
-            if not info.filename.startswith(prefix) or info.is_dir():
-                continue
-            rel = info.filename[len(prefix):]
-            if not rel:
-                continue
-            dest = game_dir.joinpath(*safe_path(rel).parts)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info) as src, open(dest, "wb") as out:
-                shutil.copyfileobj(src, out)
-            count += 1
-    return count
+            if info.filename.startswith(prefix) and not info.is_dir() and info.filename[len(prefix):]:
+                out[str(safe_path(info.filename[len(prefix):]))] = info
+    return out
+
+
+def override_hashes(pack: Path) -> dict[str, str]:
+    """{path: sha1} of every override file in a pack, without unpacking it."""
+    with zipfile.ZipFile(pack) as zf:
+        out = {}
+        for rel, info in override_entries(zf).items():
+            h = hashlib.sha1()
+            with zf.open(info) as src:
+                for chunk in iter(lambda: src.read(1 << 16), b""):
+                    h.update(chunk)
+            out[rel] = h.hexdigest()
+        return out
+
+
+def _extract_overrides(zf: zipfile.ZipFile, game_dir: Path) -> dict[str, str]:
+    """Copy the overrides into the game folder; {path: sha1} of what was written."""
+    written = {}
+    for rel, info in override_entries(zf).items():
+        dest = game_dir.joinpath(*PurePosixPath(rel).parts)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        h = hashlib.sha1()
+        with zf.open(info) as src, open(dest, "wb") as out:
+            for chunk in iter(lambda: src.read(1 << 16), b""):
+                h.update(chunk)
+                out.write(chunk)
+        written[rel] = h.hexdigest()
+    return written
 
 
 class InstallCancelled(Exception):
@@ -152,10 +172,15 @@ def install(manager, client, pack: Path, name: str | None = None, progress: Prog
             raise InstallCancelled("Cancelled")
         progress("Copying the modpack's settings and files…")
         with zipfile.ZipFile(pack) as zf:
-            _extract_overrides(zf, inst.game_dir)
+            overrides = _extract_overrides(zf, inst.game_dir)
     except BaseException:
         manager.delete(inst)
         raise
+    from .packupdate import PackRecord, identify, save_record
+    origin = identify(client, pack)  # which Modrinth project and version, for Update Modpack (1.6.4)
+    save_record(inst, PackRecord(name=index.name, version=index.version, project_id=origin.get("project_id", ""),
+                                 version_id=origin.get("id", ""), files={f.path: f.sha1 for f in index.files},
+                                 overrides=overrides))
     return manager.get(inst.id) or inst
 
 

@@ -17,7 +17,7 @@ from ..core import Craftd
 from ..instances import LOADER_LABELS, LOADERS, Instance
 from ..paths import prism_instance_dirs
 from . import theme
-from .widgets import flow_row
+from .widgets import WrapCheckBox, flow_row
 from .workers import Runner
 
 
@@ -607,6 +607,7 @@ class SettingsDialog(QDialog):
         lay.addStretch(1)
         scroll = QScrollArea()  # Large text can make a page taller than the window
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)  # text wraps instead (1.6.4)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(inner)
         return scroll
@@ -657,7 +658,7 @@ class SettingsDialog(QDialog):
 
     def _general(self) -> QWidget:
         s = self.original
-        self.check_waitlist = QCheckBox("Check the waitlist when Craftd starts")
+        self.check_waitlist = WrapCheckBox("Check the waitlist when Craftd starts")
         self.check_waitlist.setChecked(s.check_waitlist_on_start)
         waitlist_note = _muted("Craftd tells you when a waitlisted mod gets a build for your Minecraft version.")
 
@@ -695,12 +696,12 @@ class SettingsDialog(QDialog):
         data.setWordWrap(True)
         open_data = QPushButton("Open Data Folder")
         open_data.clicked.connect(lambda: self._open(self.app.home))
-        self.backup_worlds = QCheckBox("Back up worlds before changing an instance's Minecraft version")
+        self.backup_worlds = WrapCheckBox("Back up worlds before changing an instance's Minecraft version")
         self.backup_worlds.setChecked(self.app.settings.backup_worlds_on_version_change)
         backup_note = _muted("Opening a world in a newer version upgrades it for good, and an older version can break "
                              "it. The backups go in the instance's backups folder (the newest 3 per world are kept); "
                              "restore one from the Worlds tab → Backups….")
-        self.open_log = QCheckBox("Open the game log when a game starts")
+        self.open_log = WrapCheckBox("Open the game log when a game starts")
         self.open_log.setChecked(self.app.settings.open_log_on_launch)
         log_note = _muted("Launching switches to the instance's Logs tab, so you can watch Minecraft start and see "
                           "any errors as they happen.")
@@ -770,9 +771,9 @@ class SettingsDialog(QDialog):
             self.tile_size.addItem(label, key)
         self.tile_size.setCurrentIndex(max(0, self.tile_size.findData(s.tile_size)))
         self.tile_size.setMaximumWidth(260)
-        self.status_bar = QCheckBox("Status bar (messages at the bottom of the window)")
+        self.status_bar = WrapCheckBox("Status bar (messages at the bottom of the window)")
         self.status_bar.setChecked(s.status_bar)
-        self.rail_labels = QCheckBox("Names under the rail icons")
+        self.rail_labels = WrapCheckBox("Names under the rail icons")
         self.rail_labels.setChecked(s.rail_labels)
         form = QFormLayout()
         self.side_label = QLabel("Sidebar side")
@@ -814,11 +815,11 @@ class SettingsDialog(QDialog):
         builds_label = QLabel("When a mod has stable and beta builds, pick:")
         builds_note = _muted("Used when installing, carrying over and updating. Betas are newer but more likely "
                              "to crash; if a mod only has betas, Craftd uses the beta either way.")
-        self.auto_deps = QCheckBox("Install required dependencies (recommended)")
+        self.auto_deps = WrapCheckBox("Install required dependencies (recommended)")
         self.auto_deps.setChecked(s.auto_dependencies)
         deps_note = _muted("For example, Fabric API for most Fabric mods. When off, Craftd lists what's "
                            "missing instead.")
-        self.hide_installed = QCheckBox("Hide mods I already have in Add from Modrinth")
+        self.hide_installed = WrapCheckBox("Hide mods I already have in Add from Modrinth")
         self.hide_installed.setChecked(s.hide_installed)
         return self._column(self._section("Builds"), builds_label, flow_row(self.builds), builds_note, "gap",
                             self._section("Dependencies"), self.auto_deps, deps_note, "gap",
@@ -826,13 +827,13 @@ class SettingsDialog(QDialog):
 
     def _carry(self) -> QWidget:
         s = self.original
-        self.c_local = QCheckBox("Jars that aren't on Modrinth (copied as-is)")
+        self.c_local = WrapCheckBox("Jars that aren't on Modrinth (copied as-is)")
         self.c_local.setChecked(s.carry_copy_local)
-        self.c_packs = QCheckBox("Packs the new instance doesn't have")
+        self.c_packs = WrapCheckBox("Packs the new instance doesn't have")
         self.c_packs.setChecked(s.carry_packs)
-        self.c_config = QCheckBox("Mod settings it doesn't have")
+        self.c_config = WrapCheckBox("Mod settings it doesn't have")
         self.c_config.setChecked(s.carry_config)
-        self.c_opts = QCheckBox("Options && server list, if it has none yet")
+        self.c_opts = WrapCheckBox("Options && server list, if it has none yet")
         self.c_opts.setChecked(s.carry_options_servers)
         note = _muted("What the Carry Over tab ticks for you. Packs means resource and shader packs; options "
                       "includes keybinds. You can still change each one there before carrying over. Nothing the new instance already has is replaced unless you choose "
@@ -1481,12 +1482,12 @@ class ShareDialog(QDialog):
                        "file stays tiny and they get exactly the same builds. They open it in Craftd with "
                        "Import from → Modpack file, or in Prism or the Modrinth App.")
         gd = inst.game_dir
-        self.config = QCheckBox("Mod settings (config folder)")
-        self.resourcepacks = QCheckBox("Resource packs")
-        self.shaderpacks = QCheckBox("Shader packs")
-        self.options = QCheckBox("Options && keybinds")
-        self.servers = QCheckBox("Server list")
-        self.local_jars = QCheckBox("Jars not on Modrinth (put in as files)")
+        self.config = WrapCheckBox("Mod settings (config folder)")
+        self.resourcepacks = WrapCheckBox("Resource packs")
+        self.shaderpacks = WrapCheckBox("Shader packs")
+        self.options = WrapCheckBox("Options && keybinds")
+        self.servers = WrapCheckBox("Server list")
+        self.local_jars = WrapCheckBox("Jars not on Modrinth (put in as files)")
         for box, there, on in ((self.config, (gd / "config").is_dir(), True),
                                (self.resourcepacks, (gd / "resourcepacks").is_dir(), True),
                                (self.shaderpacks, (gd / "shaderpacks").is_dir(), True),

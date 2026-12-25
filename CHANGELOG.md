@@ -2,6 +2,34 @@
 
 All notable changes to Craftd. Newest first.
 
+## [1.6.4] - 2026-12-21 · Modpack updates, export the mod list, drag and drop, desktop shortcuts
+
+### Added
+- **Update Modpack…** (right-click a modpack instance): pick a newer version of the Modrinth modpack it came from,
+  read the changelog of every version in between, and see what the update will do before you press **Update**
+  - New builds of its mods are downloaded, mods the pack dropped are removed, and its new settings are copied in.
+    If the pack moves to a new Minecraft or loader version, the instance moves with it (worlds backed up first)
+  - What's yours stays yours: mods you added, files you changed (your keybinds, mod settings), mods you deleted
+    (they stay gone) and mods you turned off (the new build goes in turned off)
+  - Everything it replaces or removes is copied to the instance's `craftd-update-backup` folder first
+  - Works for modpacks installed from now on, and for older ones Craftd still has the download of (Browse
+    Modpacks keeps them). The instance's subtitle shows the pack and its version
+- **Export List…** in the Mods tab: the mod list as Markdown (with Modrinth links, good for Discord), plain text,
+  HTML or CSV, with or without versions, file names and turned-off mods. Copy it or save it
+- **Drop files onto Craftd's window** (a dashed panel says what dropping will do):
+  - a modpack (.mrpack) → installs it as a new instance
+  - an instance exported from Prism or MultiMC (.zip) → a new Craftd instance with its mods, worlds and settings
+  - mods (.jar), resource packs and shaders (.zip) → added to the selected instance
+  - worlds (a .zip or a world folder) → added to the selected instance's worlds (never overwriting one)
+  - CurseForge modpacks and data packs get a note on what to do instead
+- **Create Desktop Shortcut** (right-click an instance): double-click it to launch that instance straight away,
+  with its icon. If Craftd is already open, that window launches it
+
+### Changed
+- Starting Craftd while it's already open brings the open window to the front instead of opening a second one
+- Settings no longer cut text off on the right: long checkbox text wraps to the window, and pages never scroll
+  sideways (Settings → General was the worst). Instance Settings and Share Instance wrap the same way
+
 ## [1.6.3] - 2026-12-16 · Game log, instance settings, Launch As, Play a world
 
 ### Added
