@@ -7,12 +7,12 @@ checked rows, so it survives a refresh. The switch slides one art pixel at a tim
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QStyledItemDelegate, QTableWidget, QTableWidgetItem
 
 from ..mods import LocalMod
-from . import pixelart, theme
+from . import frames, pixelart, theme
 
 SELECT, NAME, VERSION, SOURCE, SWITCH, TRASH = range(6)
 HEADERS = ["", "Mod", "Version", "Source", "", ""]
@@ -21,31 +21,10 @@ UPDATE_ROLE = Qt.ItemDataRole.UserRole + 2  # the newer version, when Check for 
 
 SWITCH_SCALE, TRASH_SCALE = 4, 2  # art pixels → screen pixels
 SLIDE_MS = 150  # off → on, 25 ms per art pixel
-BOX = 16  # the select checkbox, the same look as Craftd's other checkboxes
 
 
 def _px(art: int, scale: int) -> int:
     return art * scale
-
-
-def draw_checkbox(p: QPainter, center: QPoint, state: str, hot: bool = False) -> None:
-    """Craftd's checkbox: a rounded box that fills with the theme green when checked.
-    state: "on", "off", or "some" (the header when only some rows are checked: green with a short dash)."""
-    p.save()
-    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    box = QRectF(center.x() - BOX / 2 + 0.5, center.y() - BOX / 2 + 0.5, BOX - 1, BOX - 1)
-    if state in ("on", "some"):
-        p.setPen(QColor(theme.color("accent")))
-        p.setBrush(QColor(theme.color("accent_hover") if hot else theme.color("accent")))
-    else:
-        p.setPen(QColor(theme.color("accent") if hot else theme.color("faint")))
-        p.setBrush(QColor(theme.color("input")))
-    p.drawRoundedRect(box, 4, 4)
-    if state == "some":
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(theme.color("on_accent")))
-        p.drawRect(QRectF(center.x() - 4, center.y() - 1, 8, 2))
-    p.restore()
 
 
 class _SelectHeader(QHeaderView):
@@ -69,7 +48,7 @@ class _SelectHeader(QHeaderView):
         if logical != self.view.c_select or not self.view.mods:
             return
         n, total = len(self.view.checked), len(self.view.mods)
-        draw_checkbox(painter, rect.center(), "on" if n == total else "some" if n else "off")
+        frames.draw_check(painter, rect.center(), "on" if n == total else "some" if n else "off")
 
 
 class _RowDelegate(QStyledItemDelegate):
@@ -104,7 +83,7 @@ class _RowDelegate(QStyledItemDelegate):
         dpr = v.devicePixelRatioF()
 
         if col == v.c_select:
-            draw_checkbox(p, r.center(), "on" if checked else "off", hot=v.hover == (row, col))
+            frames.draw_check(p, r.center(), "on" if checked else "off", hot=v.hover == (row, col))
         elif col == v.c_switch:
             self._center(p, r, pixelart.switch(v.knob(row), theme.color("switch_on"), SWITCH_SCALE, dpr))
         elif col == v.c_trash:
@@ -114,10 +93,7 @@ class _RowDelegate(QStyledItemDelegate):
                 bg.setAlpha(36)
                 box = QRect(0, 0, _px(16, TRASH_SCALE) + 6, _px(16, TRASH_SCALE) + 6)
                 box.moveCenter(r.center())
-                p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(bg)
-                p.drawRoundedRect(box, 6, 6)
+                p.fillRect(box, bg)
             self._center(p, r, pixelart.trash(theme.color("danger") if hot else theme.color("muted"),
                                               TRASH_SCALE, dpr))
         else:
@@ -209,7 +185,7 @@ class ModList(QTableWidget):
         header = self.horizontalHeader()
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setMinimumSectionSize(24)
-        fixed = {select: BOX + 28, trash: _px(16, TRASH_SCALE) + 22}
+        fixed = {select: frames.check_side() + 26, trash: _px(16, TRASH_SCALE) + 22}
         if switch is not None:
             fixed[switch] = _px(12, SWITCH_SCALE) + 28
         for col in range(len(headers)):
@@ -228,6 +204,7 @@ class ModList(QTableWidget):
         text = fm.height() + sfm.height() if self.c_two_line is not None else fm.height()
         self.row_height = max(text + 16, _px(16, TRASH_SCALE) + 10, 44 if self.c_two_line is not None else 40)
         self.verticalHeader().setDefaultSectionSize(self.row_height)
+        self.setColumnWidth(self.c_select, frames.check_side() + 26)  # Large text has bigger checkboxes
 
     def set_mods(self, mods: list[LocalMod]) -> None:
         """New rows. Checks stay on mods that are still there; the cells for the tab to fill are left empty."""

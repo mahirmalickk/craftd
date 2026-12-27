@@ -8,16 +8,18 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QRadioButton,
     QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from ..core import Craftd
+from ..external import external_folder
 from ..instances import LOADER_LABELS, LOADERS, Instance
 from ..paths import prism_instance_dirs
 from . import theme
-from .widgets import WrapCheckBox, flow_row
+from .blocks import art_pixel
+from .widgets import WrapCheckBox, flow_row, room_for_everything
 from .workers import Runner
 
 
@@ -68,7 +70,7 @@ class NewInstanceDialog(QDialog):
 
         self.carry_box = QCheckBox("Carry over mods from")
         self.carry_box.setChecked(True)
-        self.source = QComboBox()
+        self.source = fit_combo(QComboBox(), 14)
         self.carry_hint = _muted("")
 
         version_row = QHBoxLayout()
@@ -151,6 +153,12 @@ class NewInstanceDialog(QDialog):
                                     "You'll review every mod before anything is installed.")
         else:
             self.carry_hint.setText("None of your instances have mods yet.")
+        if self.isVisible():
+            room_for_everything(self, 600)  # the hint may need another line now
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        room_for_everything(self, 600)
 
     def _accept(self):
         if not self.version.currentText().strip():
@@ -199,6 +207,7 @@ class ImportPrismDialog(QDialog):
         top.addWidget(change)
 
         self.list = QListWidget()
+        self.list.setObjectName("Plain")
         info = _muted("Instances are linked in place: Craftd reads them where they are and only changes their "
                       "files when you ask it to. Unlinking one from Craftd never deletes it.")
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -214,6 +223,10 @@ class ImportPrismDialog(QDialog):
         layout.addWidget(info)
         layout.addWidget(buttons)
         self._refresh()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        room_for_everything(self, 520)
 
     def _choose(self):
         start = str(self.folder or Path.home())
@@ -262,16 +275,6 @@ class ImportPrismDialog(QDialog):
 
 
 # ---------------------------------------------------------------------------------------
-def external_folder(settings, launcher: str) -> Path | None:
-    """The folder to read for the Minecraft Launcher, the Modrinth App or CurseForge: the one picked before, or
-    where the launcher normally keeps things."""
-    from .. import external
-    saved = getattr(settings, f"{launcher}_folder", "")
-    if saved and external.looks_like(launcher, Path(saved)):
-        return Path(saved)
-    return external.default_folder(launcher)
-
-
 EXTERNAL_HELP = {
     "official": "Choose the .minecraft folder (Windows: %APPDATA%\\.minecraft; macOS: ~/Library/Application "
                 "Support/minecraft).",
@@ -304,6 +307,7 @@ class ImportExternalDialog(QDialog):
         top.addWidget(change, 0, Qt.AlignmentFlag.AlignTop)
 
         self.list = QListWidget()
+        self.list.setObjectName("Plain")
         self.list.setWordWrap(True)
         self.list.itemChanged.connect(lambda _i: self._count())
         info = _muted(f"Instances are linked in place: Craftd plays them where they are, with its own official game "
@@ -324,6 +328,10 @@ class ImportExternalDialog(QDialog):
         layout.addWidget(info)
         layout.addWidget(self.buttons)
         self._refresh()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        room_for_everything(self, 620)
 
     def _choose(self) -> None:
         from .. import external
@@ -449,6 +457,7 @@ class ImportDialog(QDialog):
         heading = QLabel("Import from")
         heading.setObjectName("DialogTitle")
         question = QLabel("Which launcher are your instances in?")
+        question.setWordWrap(True)
 
         prism = prism_instance_dirs(app.settings.prism_folder)
         self.rows = {
@@ -550,13 +559,14 @@ class SettingsDialog(QDialog):
     Clearing the cache (Storage) happens right away, since it can't be "un-saved"."""
 
     PAGES = ["General", "Accounts", "Skins", "Appearance", "Layout", "Java", "Memory", "Mods", "Carry Over",
-             "Storage", "Network", "About"]
+             "Storage", "Network", "Guide", "About"]
 
     def __init__(self, app: Craftd, themer, parent=None, page: str = "General"):
         super().__init__(parent)
         from dataclasses import replace
 
         self.app, self.themer = app, themer
+        self.then = None  # what the window does after Settings closes (the Guide page)
         # appearance as it's showing now (the theme manager's), everything else as saved
         self.original = replace(app.settings, theme=themer.settings.theme, text_scale=themer.settings.text_scale)
         self.setWindowTitle("Settings")
@@ -566,13 +576,16 @@ class SettingsDialog(QDialog):
 
         self.nav = QListWidget()
         self.nav.setObjectName("SettingsNav")
-        self.nav.setFixedWidth(190)
         self.pages = QStackedWidget()
         builders = [self._general, self._accounts, self._skins, self._appearance, self._layout, self._java,
-                    self._memory, self._mods, self._carry, self._storage, self._network, self._about]
+                    self._memory, self._mods, self._carry, self._storage, self._network, self._guide, self._about]
         for name, build in zip(self.PAGES, builders):
             self.nav.addItem(name)
             self.pages.addWidget(self._page(name, build()))
+        self.nav.ensurePolished()
+        widest = max(self.nav.fontMetrics().horizontalAdvance(name) for name in self.PAGES)
+        # Large text needs more: room for the padding, the frame (4 art pixels) and the scroll bar (6)
+        self.nav.setFixedWidth(max(190, widest + 36 + 10 * art_pixel()))
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.nav.currentRowChanged.connect(self._page_shown)
         self.nav.setCurrentRow(self.PAGES.index(page) if page in self.PAGES else 0)
@@ -999,8 +1012,8 @@ class SettingsDialog(QDialog):
         test = QPushButton("Test Connection")
         test.clicked.connect(self._test_connection)
         self.test_result = _muted("")
-        note = _muted("Only Craftd's own downloads (Modrinth) use this. Minecraft and Prism have their own "
-                      "network settings.")
+        note = _muted("Only Craftd's own downloads (Modrinth and CurseForge) use this. Minecraft and Prism have "
+                      "their own network settings.")
         return self._column(self._section("Proxy"), *radios, host_row, "gap", self._section("Requests"), form,
                             "gap", flow_row(test), self.test_result, note)
 
@@ -1018,13 +1031,63 @@ class SettingsDialog(QDialog):
         s = self.current()
         self.test_result.setText("Connecting…")
 
+        cf = getattr(self.app, "curseforge", None)
+
         def work(_progress):
             client = ModrinthClient(timeout=s.timeout)
             client.configure_network(s.proxy, s.proxy_host, s.proxy_port, s.timeout)
-            return client.ping()
+            text = client.ping()
+            if cf is not None:  # this copy has a CurseForge key: test that too
+                from ..curseforge import CurseForgeClient, CurseForgeError
+                other = CurseForgeClient(cf.key, timeout=s.timeout)
+                other.configure_network(s.proxy, s.proxy_host, s.proxy_port, s.timeout)
+                try:
+                    text += " · " + other.ping()
+                except CurseForgeError as exc:
+                    text += f" · ⚠ Couldn't reach CurseForge: {exc}"
+            return text
 
         self.runner.run(work, on_done=lambda text: self.test_result.setText("✓ " + text),
                         on_error=lambda msg: self.test_result.setText(f"Couldn't reach Modrinth: {msg}"))
+
+    def _guide(self) -> QWidget:
+        """Take the tour again, jump to one part of it, or run the first-start setup again (1.8.0)."""
+        from .guide import TOPICS
+        win = self.parent()
+
+        def go(action):
+            self.then = action
+            self._save()  # like Save: a theme or layout picked just now stays
+
+        start = QPushButton("Start the Guide")
+        start.setProperty("primary", True)
+        start.clicked.connect(lambda: go(lambda: win.start_guide()))
+        again = QPushButton("Run Setup Again")
+        again.clicked.connect(lambda: go(lambda: win.start_setup()))
+        topics = QGridLayout()
+        topics.setColumnStretch(1, 1)
+        topics.setHorizontalSpacing(16)
+        have = bool(getattr(win, "instances", None))
+        self.guide_buttons = {}
+        for row, (key, name, what) in enumerate(TOPICS):
+            btn = QPushButton("Show Me")
+            btn.setAccessibleName(f"Show me: {name}")
+            btn.clicked.connect(lambda _c=False, k=key: go(lambda: win.start_guide(only=k)))
+            if row >= 3 and not have:
+                btn.setEnabled(False)
+                btn.setToolTip("Add an instance first: this part points at one")
+            topics.addWidget(QLabel(name), row, 0)
+            topics.addWidget(_muted(what), row, 1)
+            topics.addWidget(btn, row, 2)
+            self.guide_buttons[key] = btn
+        if not hasattr(win, "start_guide"):
+            for b in (start, again, *self.guide_buttons.values()):
+                b.setEnabled(False)
+        return self._column(_muted("A quick tour of Craftd. Start it from the beginning, or jump to one part."),
+                            flow_row(start), "gap", topics, "gap", self._section("Setup"),
+                            _muted("The steps from the first time Craftd started: sign in, bring in instances from your "
+                                   "other launchers, pick your look and carry your mods to the newest Minecraft."),
+                            flow_row(again))
 
     def _about(self) -> QWidget:
         import platform
@@ -1045,7 +1108,9 @@ class SettingsDialog(QDialog):
                          "instance to the next.")
         credits = QLabel(
             "Made by <a href='https://github.com/mahirmalickk'>mahirmalickk</a><br>"
-            "Mod data from <a href='https://modrinth.com'>Modrinth</a><br>"
+            "Mod data from <a href='https://modrinth.com'>Modrinth</a>"
+            + (" and <a href='https://www.curseforge.com/minecraft'>CurseForge</a>"
+               if getattr(self.app.client, "has_curseforge", False) else "") + "<br>"
             "Font: <a href='https://github.com/IdreesInc/Monocraft'>Monocraft</a> by Idrees Hassan "
             "(SIL Open Font License 1.1)<br>"
             f"Python {platform.python_version()} · PySide6 {PySide6.__version__}")
@@ -1150,6 +1215,7 @@ class ChoosePacksDialog(QDialog):
         heading = QLabel("Tick the packs to bring along")
         heading.setObjectName("SectionLabel")
         self.list = QListWidget()
+        self.list.setObjectName("Plain")
         for pack in found.packs:
             kind = PACK_FOLDERS.get(pack.parent.name, "Pack").rstrip("s")
             note = " · already copied" if already and pack in already else ""
@@ -1414,9 +1480,11 @@ class EditInstanceDialog(QDialog):
 class ChooseWorldsDialog(QDialog):
     """Pick worlds to copy over. Ones that can't go to this instance are shown, greyed out, with why."""
 
-    def __init__(self, found: list, target: Instance, order, chosen: set, parent=None, missing_mods=()):
+    LINE_ROLE = Qt.ItemDataRole.UserRole + 1  # the row's text before and after the size
+
+    def __init__(self, found: list, target: Instance, order, chosen: set, parent=None, missing_mods=(),
+                 runner=None):
         super().__init__(parent)
-        from ..extras import human_size
         from ..worlds import why_not
         self.setWindowTitle(f"Worlds for {target.name}")
         self.resize(700, 440)
@@ -1424,13 +1492,13 @@ class ChooseWorldsDialog(QDialog):
         heading.setObjectName("SectionLabel")
         self.list = QListWidget()
         self.list.setObjectName("Plain")
+        self.worlds = list(found)
         for w in found:
             reason = why_not(w, target, order)
             played = f"Minecraft {w.version}" if w.version else "an old version (before 1.9)"
-            text = f"{w.name}    {played} · {human_size(w.size)}"
-            if reason:
-                text += f"\n    {reason}"
-            item = QListWidgetItem(text)
+            item = QListWidgetItem()
+            item.setData(self.LINE_ROLE, (f"{w.name}    {played}", f"\n    {reason}" if reason else ""))
+            self._write(item, w)
             item.setData(Qt.ItemDataRole.UserRole, str(w.path))
             if reason:
                 item.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -1454,6 +1522,30 @@ class ChooseWorldsDialog(QDialog):
         for n in notes:
             layout.addWidget(_muted(n))
         layout.addWidget(buttons)
+        self._measure(runner)
+
+    def _write(self, item: QListWidgetItem, world) -> None:
+        from ..extras import human_size
+        before, after = item.data(self.LINE_ROLE)
+        item.setText(f"{before} · {'measuring…' if world.size is None else human_size(world.size)}{after}")
+
+    def _measure(self, runner) -> None:
+        """The worlds' sizes, in the background when there's a runner: a big world has thousands of files."""
+        from ..worlds import folder_size
+        todo = [w for w in self.worlds if w.size is None]
+        if not todo:
+            return
+
+        def measured(sizes):
+            for w, size in zip(todo, sizes):
+                w.size = size
+            for row, w in enumerate(self.worlds):
+                self._write(self.list.item(row), w)
+
+        if runner is None:
+            measured([folder_size(w.path) for w in todo])
+        else:
+            runner.run(lambda _p: [folder_size(w.path) for w in todo], on_done=measured, progress=lambda _m: None)
 
     def chosen(self) -> set:
         out = set()
@@ -1498,7 +1590,9 @@ class ShareDialog(QDialog):
             box.setEnabled(there)
         self.worlds = QListWidget()
         self.worlds.setObjectName("Plain")
-        self.worlds.setMaximumHeight(130)
+        row = self.worlds.fontMetrics().height() + 12
+        self.worlds.setMinimumHeight(2 * row + 12)  # at least two rows, up to four
+        self.worlds.setMaximumHeight(4 * row + 12)
         found = scan(inst)
         for w in found:
             item = QListWidgetItem(f"{w.name}    {human_size(w.size)}")
@@ -1527,6 +1621,10 @@ class ShareDialog(QDialog):
             layout.addWidget(_muted("This instance has no worlds."))
         layout.addWidget(self.status)
         layout.addWidget(self.buttons)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        room_for_everything(self, 640)  # the text above the checkboxes wraps
 
     def options_chosen(self):
         from ..mrpack import ShareOptions
@@ -1638,7 +1736,7 @@ class ChangeVersionDialog(QDialog):
         self.list.setWordWrap(True)  # long version names and notes wrap instead of hiding off the edge
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setResizeMode(QListWidget.ResizeMode.Adjust)
-        self.status = _muted("Loading versions from Modrinth…")
+        self.status = _muted(f"Loading versions from {mod.source}…")
         # another mod needs one exact version of this one (Iris needs a specific Sodium): say so up front
         self.pin_note = QLabel()
         self.pin_note.setWordWrap(True)
@@ -1704,7 +1802,7 @@ class ChangeVersionDialog(QDialog):
             item.setData(Qt.ItemDataRole.UserRole, v.get("id"))
             self.list.addItem(item)
         self.status.setText(f"{len(versions)} build(s). The one you pick replaces the jar you have now."
-                            if versions else f"Modrinth has no builds of {self.mod.title} for {self.inst.summary}.")
+                            if versions else f"{self.mod.source} has no builds of {self.mod.title} for {self.inst.summary}.")
 
     def _row(self, row: int) -> None:
         ok = 0 <= row < len(getattr(self, "versions", [])) and self.versions[row].get("id") != self.mod.version_id
@@ -1838,11 +1936,13 @@ class ModpackInstallDialog(QDialog):
     download, the file it's on, and Cancel (which removes the half-made instance). Ends with Done."""
 
     def __init__(self, app: Craftd, runner: Runner, title: str, get_pack, name: str | None = None,
-                 icon=None, parent=None):
-        """get_pack(progress) returns the .mrpack's path (downloading it first if needed)."""
+                 icon=None, parent=None, origin: dict | None = None):
+        """get_pack(progress) returns the modpack file's path (downloading it first if needed). origin: the Modrinth
+        or CurseForge version it is, when that's known."""
         import threading
         from PySide6.QtWidgets import QProgressBar
         from .. import mrpack
+        from ..packupdate import load_record
         super().__init__(parent)
         self.app = app
         self.installed: Instance | None = None
@@ -1874,8 +1974,9 @@ class ModpackInstallDialog(QDialog):
         self.bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.steps = _Steps(self)
         self.steps.moved.connect(self._step)
-        self.note = _muted("Every mod comes from Modrinth and is checked against its SHA-1. Cancel stops it and "
-                           "removes what was installed so far.")
+        self.note = _muted("Every mod comes from Modrinth or CurseForge and is checked against its SHA-1. Cancel "
+                           "stops it and removes what was installed so far.")
+        self.manual: list = []  # CurseForge files whose authors only allow downloads from the website
         self.note.setWordWrap(True)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         self.buttons.rejected.connect(self.reject)
@@ -1887,15 +1988,18 @@ class ModpackInstallDialog(QDialog):
         layout.addWidget(self.note)
         layout.addWidget(self.buttons)
 
-        cancel, step = self.cancel, self.steps.moved.emit
+        cancel, step, manual = self.cancel, self.steps.moved.emit, self.manual
 
         def work(progress):
             pack = get_pack(progress)
             if cancel.is_set():
                 raise mrpack.InstallCancelled("Cancelled")
-            inst = mrpack.install(app.manager, app.client, pack, name or None, progress, step=step, cancel=cancel)
+            inst = mrpack.install(app.manager, app.client, pack, name or None, progress, step=step, cancel=cancel,
+                                  manual=manual, origin=origin)
             progress("Getting the modpack's logo…")
-            return inst, mrpack.find_logo(app.client, pack, app.home / "cache" / "logos")
+            rec = load_record(inst)
+            return inst, mrpack.find_logo(app.client, pack, app.home / "cache" / "logos",
+                                          rec.project_id if rec else "")
 
         runner.run(work, on_done=self._done, on_error=self._failed, progress=self._progress)
 
@@ -1911,11 +2015,13 @@ class ModpackInstallDialog(QDialog):
         self.bar.setFormat(f"{done} of {total} files" if total else "%p%")
 
     def _done(self, result) -> None:
+        from ..packupdate import logo_done
         inst, logo = result
         if logo:
             try:
                 self.app.folders.set_instance_icon(inst.id, logo)
-            except OSError:
+                logo_done(inst)
+            except (OSError, ValueError):
                 pass
         if self.cancel.is_set():  # finished just as Cancel was pressed: it's installed anyway
             self.installed = inst
@@ -1932,6 +2038,11 @@ class ModpackInstallDialog(QDialog):
         self.bar.setValue(self.bar.maximum())
         self.heading.setText(f"Installed {inst.name}")
         self.status.setText("Ready to play: select it and press ▶ Launch.")
+        if self.manual:
+            from .manualdl import offer
+            self.status.setText(f"Almost ready: {len(self.manual)} file(s) must be downloaded from CurseForge's "
+                                "website first. The Download from CurseForge window shows which.")
+            offer(self, self.manual)
         self.note.hide()
         self.buttons.clear()
         done = self.buttons.addButton("Done", QDialogButtonBox.ButtonRole.AcceptRole)

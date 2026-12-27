@@ -18,11 +18,12 @@ launchers can use them).
 2. Double-click `Craftd\Craftd.exe`. No Python needed. Keep it next to its `_internal` folder.
    If Windows SmartScreen says "Windows protected your PC", click **More info → Run anyway** (Craftd isn't
    code-signed).
-3. Sign in with your Microsoft account, then click **+ New Instance**, or **Import from** to bring in your instances
-   from Prism, MultiMC, the Minecraft Launcher, the Modrinth App or CurseForge.
+3. The first time, a short setup signs you in, brings in your instances from Prism, MultiMC, the Minecraft Launcher, the
+   Modrinth App or CurseForge, and offers a quick tour. You can skip any step, and run it again from
+   **Settings → Guide**. Without it: sign in, then click **+ New Instance** or **Import from**.
 
-You need a Microsoft account that owns Minecraft: Java Edition, and an internet connection for Modrinth and the
-first download of each Minecraft version. To update Craftd, delete the old `Craftd` folder and extract the new zip
+You need a Microsoft account that owns Minecraft: Java Edition, and an internet connection for Modrinth (and
+CurseForge) and the first download of each Minecraft version. To update Craftd, delete the old `Craftd` folder and extract the new zip
 in its place: your instances and settings live in `%APPDATA%\Craftd`, so they stay.
 
 The rest of this README is for running Craftd from source.
@@ -48,7 +49,16 @@ py -m venv .venv
 ```
 ✅ *Checkpoint:* ends with `Successfully installed ...`, no red `ERROR`.
 
-**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `448 passed`.
+**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `615 passed`. The tests never use the real
+CurseForge, even when you have a key.
+
+**4b. (Optional) CurseForge (1.7.0):** CurseForge mods and modpacks need a CurseForge API key (from
+[console.curseforge.com](https://console.curseforge.com) → **API keys**). Create a file named `curseforge.key` in the
+`craftd` project folder (next to `README.md`) with the key as its only line. It's in `.gitignore`: **never commit it
+or paste it anywhere public**. Without it, Craftd works with Modrinth only and hides the CurseForge switches.
+People who download `Craftd.exe` from Releases don't need this: the key is built into the exe. Only people running
+Craftd from the source code need their own key.
+✅ *Checkpoint:* after a restart, **Add Mods…** shows a **Modrinth | CurseForge** switch.
 
 **5. Start Craftd:** `.venv\Scripts\python -m craftd` — afterwards just double-click `Craftd.bat`.
 If SmartScreen warns, click **More info → Run anyway**.
@@ -66,8 +76,11 @@ This packages Craftd with PyInstaller so testers can run it without installing P
 .venv\Scripts\python -m pip install -r requirements-build.txt
 ```
 
-**2. Build:** double-click `build_exe.bat` (or run it in Terminal). It takes a minute or two.
-✅ *Checkpoint:* it ends with `Done: dist\Craftd\Craftd.exe and dist\Craftd-windows.zip`.
+**2. Build:** double-click `build_exe.bat` (or run it in Terminal). It takes a minute or two. If `curseforge.key` is in
+the project folder, the build bakes the key into `Craftd.exe` (through `craftd\_baked.py`, which it deletes again
+right after); without it the exe works with Modrinth only.
+✅ *Checkpoint:* it ends with `Done: dist\Craftd\Craftd.exe and dist\Craftd-windows.zip`, and says whether the
+CurseForge key was baked in.
 
 **3. Share `dist\Craftd-windows.zip`.** Testers extract it and double-click `Craftd\Craftd.exe`. Keep `Craftd.exe` next
 to its `_internal` folder, because it won't start on its own. The exe isn't code-signed, so SmartScreen may warn:
@@ -102,7 +115,7 @@ pip install -r requirements.txt
 ```bash
 pytest -q
 ```
-✅ *Checkpoint:* `448 passed`. The tests use a fake Modrinth, Mojang and Microsoft/Xbox/Minecraft servers, so they don't need internet.
+✅ *Checkpoint:* `615 passed`. The tests use a fake Modrinth, Mojang and Microsoft/Xbox/Minecraft servers, so they don't need internet.
 
 **5. Start Craftd**
 ```bash
@@ -128,8 +141,8 @@ right-click it, choose **Open**, and if that doesn't work, run `chmod +x Craftd.
      Craftd plays them with its own official game files, so those launchers don't need to be open. Craftd never
      writes their own records: **Rename** and **Edit Instance** change only how Craftd plays them, and they're
      unlinked rather than deleted (delete them in their own launcher). **Copy Instance…** makes a Craftd copy.
-     Mods that are also on Modrinth (most popular ones) can be updated in Craftd; CurseForge-only mods show as
-     *Local file* and are updated in CurseForge. Each one shows the picture its launcher shows (a modpack's logo,
+     Mods that are on Modrinth can be updated in Craftd, and since 1.7.0 so can CurseForge-only mods (they show as
+     *CurseForge*; without a CurseForge key they show as *Local file*). Each one shows the picture its launcher shows (a modpack's logo,
      for example).
 
    Click **Next**, tick your 26.2 instance and click **Link Selected**. Linked instances stay where they are, and
@@ -189,9 +202,9 @@ python -m craftd.cli waitlist "Fabric 26.3" --install
 
 ---
 
-## Adding mods from Modrinth
+## Adding mods from Modrinth (and CurseForge)
 
-On an instance's **Mods** tab, click **Add from Modrinth…**:
+On an instance's **Mods** tab, click **Add from Modrinth…** (**Add Mods…** when Craftd has a CurseForge key):
 - The badge at the top (e.g. **26.3 · NeoForge**) shows what you're browsing for. Only mods with a build for that
   Minecraft version and loader appear.
 - Search, sort (Relevance, Most downloaded, Most followed, Recently updated, Newest), and filter with the category chips.
@@ -199,8 +212,17 @@ On an instance's **Mods** tab, click **Add from Modrinth…**:
 - Click **+ Add** on any card to queue it. Click a card to see its description and pick a specific version
   (the recommended one is the newest stable release).
 - **Install N mods** installs the queue plus anything those mods require.
+- **Modrinth | CurseForge** (1.7.0, top right of the Mods tab): search CurseForge instead. The queue keeps mods from
+  both, and Install installs them all. CurseForge results show the author and a **CurseForge ↗** link.
+  Some CurseForge authors only allow downloads from their website: those open in a **Download from CurseForge**
+  window instead. Click **Open Page**, download the file there, and Craftd picks it up from your Downloads folder by
+  itself (it checks the file's SHA-1), or drop the file on that window.
 
-**Mods that aren't on Modrinth** (e.g. from CurseForge): click **Add File…**, or drag `.jar` files onto the mod list.
+Jars Craftd finds in an instance are matched to Modrinth by their SHA-1, and the ones Modrinth doesn't know to
+CurseForge by its fingerprint, so **Check for Updates**, **Change Version** and **Carry Over** work for both. The
+**Source** column says which.
+
+**Mods from anywhere else:** click **Add File…**, or drag `.jar` files onto the mod list.
 
 **The mod list:**
 - **The switch** on each row turns a mod on or off (it renames the jar to `.jar.disabled`, like Prism and MultiMC).
@@ -212,7 +234,7 @@ On an instance's **Mods** tab, click **Add from Modrinth…**:
   shows in green in place of the file name.
 
 **Right-click a mod** for: **Enable / Disable**, **Update to …** (after **Check for Updates**), **Change Version…**
-(pick any build, including older ones), **View on Modrinth ↗**, **Show in Folder**, **Copy Name**, and **Remove…**.
+(pick any build, including older ones), **View on Modrinth ↗** (or **View on CurseForge ↗**), **Show in Folder**, **Copy Name**, and **Remove…**.
 Right-click a selected mod to act on all the selected ones. If another mod needs one exact version of a mod (like
 Iris needs a specific Sodium), **Change Version** says so and asks before you install a different one.
 
@@ -232,10 +254,14 @@ range) to **Remove** them together. Right-click a pack for **Show in Folder**. U
 
 ## Modpacks
 
-Click **Browse Modpacks** in the sidebar to search Modrinth's modpacks (filter by loader and Minecraft version, sort
-by downloads, follows, updates). Pick a version and a name, then **Install**: Craftd downloads the pack, every mod in
+Click **Browse Modpacks** in the sidebar to search Modrinth's modpacks, or CurseForge's with the **Modrinth |
+CurseForge** switch (1.7.0) (filter by loader and Minecraft version, sort by downloads, follows, updates). Pick a version and a name, then **Install**: Craftd downloads the pack, every mod in
 it (each checked against its SHA-1), and its settings into a new Craftd instance, ready to launch, with the pack's
 logo as its icon. A window shows the progress (with Cancel, which removes the half-installed instance). Packs for every loader (Fabric, Quilt, NeoForge, Forge) are listed.
+
+A **CurseForge modpack zip** (from curseforge.com or the CurseForge app's export) installs the same way: drop it on
+Craftd, or **Import from → Modpack file**. Craftd looks up each of its mods on CurseForge. Mods whose authors only
+allow downloads from the website go to the **Download from CurseForge** window.
 
 ### Updating a modpack
 
@@ -245,7 +271,7 @@ it dropped are removed and its new settings are copied in; if the pack moves to 
 the instance does too (with your worlds backed up first). What's yours stays yours: mods you added, files you
 changed, mods you deleted or turned off. Anything replaced or removed is copied to the instance's
 `craftd-update-backup` folder first. This works for modpacks installed with Craftd 1.6.4 or newer, and for older ones
-whose download Craftd still has.
+whose download Craftd still has, and for CurseForge modpacks installed with 1.7.0 or newer.
 
 ## Sharing an instance
 
@@ -426,6 +452,21 @@ Prism's overrides (Craftd keeps its own copy). With more than one account, right
 someone else just once. In the Worlds tab, **▶ Play** starts the instance straight into a world (Minecraft 1.20 and
 newer) and **▶ Join** straight into a server (any version).
 
+## The first start and the guide
+
+The first time Craftd starts, a short **setup** covers the window: sign in, bring in instances from your other launchers,
+pick a layout and theme, and make a new instance on the newest Minecraft with the mods you already use. Every step can be
+skipped, and nothing happens until you press that step's green button. Close Craftd halfway and it's offered again next
+time.
+
+The **guide** then lights up one part of Craftd at a time, in whichever layout you use. **Settings → Guide** starts it
+again, jumps to one part (**Show Me**), or runs the setup again.
+
+To see a first start without touching your own data, point Craftd at an empty folder for one run (PowerShell):
+```powershell
+$env:CRAFTD_HOME = "$env:TEMP\craftd-first-start"; .venv\Scripts\python -m craftd; Remove-Item Env:CRAFTD_HOME
+```
+
 ## Layouts
 
 **Settings → Layout** picks how the window is arranged. Everything works the same in each; only where things are
@@ -514,6 +555,7 @@ Click **⚙ Settings** at the bottom of the sidebar. Pages are listed on the lef
 | **Carry Over** | What the Carry Over tab ticks by default: jars not on Modrinth, packs, mod settings, options & server list |
 | **Storage** | What the cache holds and how big it is · **Clear Cache** (instances, mods, settings and waitlists are never touched) |
 | **Network** | Proxy: system settings (default), none, or an HTTP proxy · request timeout · **Test Connection**. Only Craftd's own Modrinth downloads use these |
+| **Guide** | Start the guide, jump to one part of it, or run the first-start setup again |
 | **About** | Version, credits, the font license, and **Open Log Folder** (`craftd.log`, to attach to bug reports) |
 
 **Save** applies everything; **Cancel** reverts (including the live theme preview). Clearing the cache happens right
@@ -574,9 +616,13 @@ explains those after the fact.
 ```
 craftd/
   modrinth.py     Modrinth API client (User-Agent, rate-limit handling, verified downloads)
+  curseforge.py   CurseForge API client (1.7.0): fingerprints, search, files, all turned into Modrinth's shapes
+  sources.py      Modrinth and CurseForge behind one client: "cf:" ids go to CurseForge
+  cfpack.py       CurseForge modpack zips (manifest.json) read into the same index an .mrpack becomes
+  manual.py       CurseForge files to download by hand: picked up from Downloads, checked by SHA-1
   instances.py    Linked Prism/MultiMC instances (+ Craftd-only ones from before 1.1): rename, copy, delete, move
   launchers.py    Prism/MultiMC on disk: each launcher's game-folder rule, creating instances inside them
-  mrpack.py       Modrinth modpacks (.mrpack): installing, and Share Instance
+  mrpack.py       Modrinth modpacks (.mrpack) and CurseForge zips: installing, and Share Instance
   packupdate.py   Update Modpack: what the pack put in an instance (craftd-modpack.json), planning and updating
   modlist_export.py  Export List: the mod list as Markdown, text, HTML or CSV
   dropped.py      Files dropped on the window: what each one is; Prism/MultiMC instance zips
@@ -605,6 +651,7 @@ craftd/
   compat.py       Compatibility check: reads mod metadata, version ranges, conflicts
   crash.py        Crash Help: explains crash reports and failed starts
   extras.py       Carry Over for packs, config, options.txt and servers.dat (with backups)
+  firststart.py   The first-start setup: finding other launchers' instances, and moving mods to the newest Minecraft
   core.py         Wires everything together
   cli.py          Command line
   settings.py     Saved preferences (the Settings pages)
@@ -616,14 +663,20 @@ craftd/
                   skinview.py the 3D skin model, skinpage.py and skineditor.py the Skins page and editor;
                   layouts.py the Craftd, Classic and Rail layouts; worldtabs.py the Worlds, Screenshots and Notes tabs;
                   logtab.py the Logs tab; instsettings.py Instance Settings; packupdate.py Update Modpack;
-                  exportlist.py Export List; dropzone.py dropping files; single.py one Craftd at a time
-tests/            Fake Modrinth + fake sign-in servers + 448 tests (engine and GUI)
+                  exportlist.py Export List; dropzone.py dropping files; single.py one Craftd at a time;
+                  blocks.py the stone, quartz and green buttons; frames.py the frames around lists and panels,
+                  checkboxes and radio buttons (their pictures and the text boxes' are in assets/ui, drawn by
+                  tools/make_field_art.py); setup.py the first-start setup and reveal.py its animation;
+                  guide.py the guide; cover.py what both of them are built on
+tests/            Fake Modrinth + fake sign-in servers + 615 tests (engine and GUI)
 ```
 Craftd's data (instances list, settings, cache, waitlists) lives in `%APPDATA%\Craftd` on Windows and
 `~/Library/Application Support/Craftd` on macOS. Set `CRAFTD_HOME` to use a different folder.
 
 Build tooling: `build_exe.bat` + `requirements-build.txt` (PyInstaller) and `tools/craftd_exe_entry.py` (the exe's entry
-point); `tools/make_icon.py` and `tools/make_pixel_extras.py` rebuild the icons and the symbols font.
+point); `tools/make_icon.py` and `tools/make_pixel_extras.py` rebuild the icons and the symbols font;
+`tools/bake_key.py` puts the CurseForge key into a build and takes it out again (1.7.0);
+`tools/benchmark.py` times scanning, update checks, launch checks and switching with fake servers (1.7.0).
 
 ## Roadmap
 **v2**
@@ -644,10 +697,12 @@ point); `tools/make_icon.py` and `tools/make_pixel_extras.py` rebuild the icons 
 - ✅ Worlds with backups, servers, screenshots and notes (1.6.2)
 - ✅ The game log, Instance Settings, Launch As, and playing a world or server straight away (1.6.3)
 - ✅ Modpack updates, Export List, dropping files on the window, desktop shortcuts (1.6.4)
+- ✅ CurseForge as a second source: mods and modpacks (1.7.0)
+- ✅ A first-start setup, a guide, and Minecraft-style buttons (1.8.0)
 - Update notifications for new Craftd versions
 
 **Later**
-- CurseForge as a second source (needs an approved CurseForge API key)
+- CurseForge resource packs, shaders and worlds
 - An optional auto mode: carry over without asking whenever every mod is Ready
 - A macOS app (`Craftd.app`); for now macOS runs from source
 

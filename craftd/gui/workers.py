@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 
 from ..log import log
 
@@ -34,6 +34,15 @@ class _Task(QRunnable):
             self.signals.failed.emit(str(exc) or exc.__class__.__name__)
         else:
             self.signals.done.emit(result)
+
+
+def discard(widget, *runners) -> None:
+    """Delete a window that has been closed, once its background tasks are done (they report back to it). Qt keeps a
+    closed window otherwise, and restyles it with everything else on every theme change."""
+    if any(r.active for r in runners):
+        QTimer.singleShot(500, lambda: discard(widget, *runners))
+        return
+    widget.deleteLater()
 
 
 class Runner(QObject):

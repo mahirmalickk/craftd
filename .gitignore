@@ -6,3 +6,7 @@ __pycache__/
 
 build/
 dist/
+
+# CurseForge (1.7.0): the API key never goes in the repo
+curseforge.key
+craftd/_baked.py

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core import Craftd
+from ..installer import NeedsManualDownload
 from ..instances import Instance
 from ..mods import LocalMod
 from .. import packs as packlib
@@ -21,7 +22,7 @@ from ..sync import STATUS_LABELS, Candidate, Status
 from .browser import BrowseModsDialog
 from . import pixelart, theme
 from .modlist import FILE_ROLE, NAME, SOURCE, UPDATE_ROLE, VERSION, ModList
-from .widgets import SwapRow, flow_row
+from .widgets import SwapRow, fills_table, flow_row
 from .workers import Runner
 
 
@@ -84,6 +85,17 @@ def show_in_folder(path) -> None:
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 
 
+def _offer_manual(self, items) -> None:
+    """Files whose author only lets people download them from CurseForge's website (a tab's method)."""
+    from .manualdl import offer
+
+    def added(_item):
+        if hasattr(self, "reload"):
+            self.reload()
+        self.mods_changed.emit()
+    offer(self, items, on_added=added)
+
+
 class _JarDrop(QObject):
     """Accept .jar files dropped onto the mods list."""
 
@@ -134,12 +146,14 @@ class ModsTab(QWidget):
         self._drop = _JarDrop(self)
         self.table.viewport().installEventFilter(self._drop)
 
-        self.add_btn = QPushButton("Add from Modrinth…")
+        both = getattr(app.client, "has_curseforge", False)
+        self.add_btn = QPushButton("Add Mods…" if both else "Add from Modrinth…")
+        if both:
+            self.add_btn.setToolTip("Find mods on Modrinth or CurseForge")
         self.add_btn.setProperty("primary", True)
         self.add_btn.clicked.connect(self._browse)
         self.file_btn = QPushButton("Add File…")
-        self.file_btn.setToolTip("Add .jar files from your computer, e.g. a mod from CurseForge. "
-                                 "You can also drag them onto the list.")
+        self.file_btn.setToolTip("Add .jar files from your computer. You can also drag them onto the list.")
         self.file_btn.clicked.connect(self._add_file)
         self.check_btn = QPushButton("Check for Updates")
         self.check_btn.clicked.connect(self._check_updates)
@@ -289,6 +303,7 @@ class ModsTab(QWidget):
         from .dialogs import IssuesDialog
         IssuesDialog(self.issues, self.inst, self).exec()
 
+    @fills_table
     def _fill(self, inst: Instance, mods: list[LocalMod]) -> None:
         if not self.inst or inst.id != self.inst.id:
             return  # the user switched instances while we were scanning
@@ -311,8 +326,7 @@ class ModsTab(QWidget):
             if update:
                 item.setData(UPDATE_ROLE, update.get("version_number"))
             self.table.setItem(row, VERSION, item)
-            self.table.setItem(row, SOURCE, _text_item("Modrinth" if mod.on_modrinth else "Local file",
-                                                       "muted" if mod.on_modrinth else "faint"))
+            self.table.setItem(row, SOURCE, _text_item(mod.source, "muted" if mod.project_id else "faint"))
         offline = "  (offline — showing names from the jars)" if self.app.scanner.offline else ""
         self.count.setText(f"{len(mods)} mods{offline}")
         self._update_selection_bar()
@@ -396,9 +410,9 @@ class ModsTab(QWidget):
             label = (f"Update to {self.updates[one.sha1].get('version_number')}" if one
                      else f"Update {len(with_update)} mod(s)")
             menu.addAction(label, lambda: self.update_mods(with_update))
-        if one and one.on_modrinth:
+        if one and one.project_id:
             menu.addAction("Change Version…", lambda: self.change_version(one))
-            menu.addAction("View on Modrinth ↗", lambda: self.view_on_modrinth(one))
+            menu.addAction(f"View on {one.source} ↗", lambda: self.view_on_modrinth(one))
         if one:
             menu.addAction("Show in Folder", lambda: show_in_folder(one.path))
         menu.addAction("Copy Name" if one else "Copy Names", lambda: QGuiApplication.clipboard().setText(
@@ -426,8 +440,14 @@ class ModsTab(QWidget):
         self.mods_changed.emit()
 
     def view_on_modrinth(self, mod: LocalMod) -> None:
+        """View on Modrinth / View on CurseForge."""
+        if mod.on_curseforge:
+            QDesktopServices.openUrl(QUrl(mod.web_page))
+            return
         slug = self.app.cache.projects.get(mod.project_id, {}).get("slug") or mod.project_id
         QDesktopServices.openUrl(QUrl(f"https://modrinth.com/mod/{slug}"))
+
+    _manual = _offer_manual
 
     def change_version(self, mod: LocalMod) -> None:
         from .dialogs import ChangeVersionDialog
@@ -437,13 +457,22 @@ class ModsTab(QWidget):
             return
         version = dialog.chosen_version
 
-        def done(text):
+        def work(_p):
+            try:
+                return self.app.installer.update(inst, mod, version)
+            except NeedsManualDownload as exc:
+                return exc.item
+
+        def done(result):
             self.updates.pop(mod.sha1, None)
-            self.runner.status(text)
+            if isinstance(result, str):
+                self.runner.status(result)
+            else:
+                self._manual([result])
             self.reload()
             self.mods_changed.emit()
 
-        self.runner.run(lambda p: self.app.installer.update(inst, mod, version), on_done=done,
+        self.runner.run(work, on_done=done,
                         on_error=lambda msg: QMessageBox.warning(self, "Craftd", f"Couldn't change the version: {msg}"))
 
     def update_mods(self, mods: list[LocalMod]) -> None:
@@ -452,21 +481,28 @@ class ModsTab(QWidget):
         if not todo:
             return
 
+        manual = []
+
         def work(progress):
             out = []
             for mod, version in todo:
                 progress(f"Updating {mod.title}…")
-                out.append(self.app.installer.update(inst, mod, version))
+                try:
+                    out.append(self.app.installer.update(inst, mod, version))
+                except NeedsManualDownload as exc:
+                    manual.append(exc.item)
             return out
 
         def finished(done):
+            self._manual(manual)
             for m, _v in todo:
                 self.updates.pop(m.sha1, None)
             self.update_btn.setText(f"Update All ({len(self.updates)})")
             self.update_btn.setVisible(bool(self.updates))
             self.reload()
             self.mods_changed.emit()
-            self.runner.status("Updated: " + ", ".join(done))
+            if done:
+                self.runner.status("Updated: " + ", ".join(done))
 
         self.runner.run(work, on_done=finished)
 
@@ -567,6 +603,7 @@ class _PackSection(QWidget):
         layout.addWidget(self.table, 1)
         self._selection_changed()
 
+    @fills_table
     def fill(self, items: list[packlib.InstalledPack]) -> None:
         self.items = items
         self.table.set_mods(items)
@@ -691,6 +728,7 @@ class PacksTab(QWidget):
     """Resource packs and shaders in the selected instance: add (Modrinth or a file), open the folder, remove."""
 
     mods_changed = Signal()  # Iris + Sodium were added
+    _manual = _offer_manual
 
     def __init__(self, app: Craftd, runner: Runner):
         super().__init__()
@@ -768,6 +806,7 @@ class PacksTab(QWidget):
         self.iris_btn.setEnabled(False)
 
         def done(report):
+            self._manual(report.manual)
             if report.failed or report.missing_deps:
                 QMessageBox.warning(self, "Craftd", report.summary())
             elif report.installed:
@@ -797,6 +836,7 @@ class CarryOverTab(QWidget):
     """The feature Craftd exists for: bring the mods you already use to this instance."""
 
     mods_changed = Signal()
+    _manual = _offer_manual
 
     def __init__(self, app: Craftd, runner: Runner):
         super().__init__()
@@ -907,12 +947,30 @@ class CarryOverTab(QWidget):
 
     # ---- instance / source selection ---------------------------------------------------------
     def set_instance(self, inst: Instance | None) -> None:
+        """1.7.0: the tab fills in when it's shown (or used), not on every click on an instance."""
         self.inst = inst
         self.cands, self.shown, self.detected_for = [], [], None
         self.detected_source = None
+        self._pending = True
+        if self.isVisible():
+            self._ensure_loaded()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._ensure_loaded()
+
+    def _ensure_loaded(self) -> None:
+        if getattr(self, "_pending", False):
+            self._pending = False
+            self._load_instance()
+
+    def _load_instance(self) -> None:
+        inst = self.inst
         self.table.setRowCount(0)
         self.banner.hide()
+        self.source.blockSignals(True)
         self.source.clear()
+        self.source.blockSignals(False)
         if not inst:
             return
         if inst.loader == "vanilla":
@@ -924,8 +982,10 @@ class CarryOverTab(QWidget):
         self.intro.setText(
             f"Craftd looks at the mods in your other instances and finds the right build of each one for "
             f"{theme.strong(inst.name)} ({theme.strong(inst.summary)}). Nothing is installed until you confirm.")
-        instances = [i for i in self.app.manager.list() if i.id != inst.id]
-        suggested = self.app.carry.suggest_source(inst, self.app.manager.list())
+        everything = self.app.manager.list()
+        instances = [i for i in everything if i.id != inst.id]
+        suggested = self.app.carry.suggest_source(inst, everything)
+        self.source.blockSignals(True)  # one load at the end, not one per item added
         for other in instances:
             label = f"{other.name}  ({other.summary})"
             if suggested and other.id == suggested.id:
@@ -935,6 +995,7 @@ class CarryOverTab(QWidget):
             self.source.addItem("All my other instances", "__all__")
         if suggested:
             self.source.setCurrentIndex(self.source.findData(suggested.id))
+        self.source.blockSignals(False)
         if not instances:
             self.summary.setText("No other instances yet. Create or import one with mods to carry them over.")
             self._set_enabled(False)
@@ -944,6 +1005,7 @@ class CarryOverTab(QWidget):
         self._load_extras()
 
     def set_source(self, sources: list[Instance]) -> None:
+        self._ensure_loaded()
         if len(sources) == 1:
             idx = self.source.findData(sources[0].id)
         else:
@@ -968,7 +1030,7 @@ class CarryOverTab(QWidget):
     def _load_worlds(self, src: Instance | None) -> None:
         from .. import worlds
         inst = self.inst
-        self.world_list = worlds.scan(src) if (inst and src) else []
+        self.world_list = worlds.scan(src, sizes=False) if (inst and src) else []
         self.world_choice = set()
         ok = [w for w in self.world_list if not worlds.why_not(w, inst, self.app.order)]
         self.x_worlds.setChecked(False)
@@ -999,7 +1061,7 @@ class CarryOverTab(QWidget):
         if not self.world_list or not self.inst:
             return
         dlg = ChooseWorldsDialog(self.world_list, self.inst, self.app.order, self.world_choice, self,
-                                 missing_mods=self.missing_mods())
+                                 missing_mods=self.missing_mods(), runner=self.runner)
         if dlg.exec():
             self.world_choice = dlg.chosen()
             n = len(self.world_choice)
@@ -1102,6 +1164,7 @@ class CarryOverTab(QWidget):
 
     def ensure_detected(self) -> None:
         """Called when the tab is shown: auto-detect once per instance."""
+        self._ensure_loaded()
         if self.inst and self.detected_for != self.inst.id and self.detect_btn.isEnabled() \
                 and self.source.currentData():
             self.detect()
@@ -1140,6 +1203,7 @@ class CarryOverTab(QWidget):
                 if item.flags() & Qt.ItemFlag.ItemIsUserCheckable:
                     item.setCheckState(Qt.CheckState.Checked if c.key in checked else Qt.CheckState.Unchecked)
 
+    @fills_table
     def _fill(self, cands: list[Candidate]) -> None:
         show_installed = self.show_installed.isChecked()
         self.shown = [c for c in cands if show_installed or c.status != Status.INSTALLED]
@@ -1240,6 +1304,7 @@ class CarryOverTab(QWidget):
         def done(report):
             self.carry_btn.setEnabled(True)
             QMessageBox.information(self, "Carry over finished", report.summary())
+            self._manual(getattr(report, "manual", []))
             self.mods_changed.emit()
             self.detected_for = None
             self.detect()
@@ -1250,12 +1315,15 @@ class CarryOverTab(QWidget):
             QMessageBox.warning(self, "Craftd", msg)
 
         copy_local = self.copy_local.isChecked()
+        manual = []
 
         def work(progress):
             from .. import extras
             texts = []
             if chosen:
-                texts.append(self.app.carry.carry(inst, chosen, progress, copy_local=copy_local).summary())
+                carried = self.app.carry.carry(inst, chosen, progress, copy_local=copy_local)
+                manual.extend(carried.manual)
+                texts.append(carried.summary())
             if x_choice:
                 texts.append(extras.apply(x_found, inst, x_choice, progress).summary())
             if worlds_chosen:
@@ -1264,9 +1332,10 @@ class CarryOverTab(QWidget):
             return "\n".join(t for t in texts if t) or "Nothing to do."
 
         def done_text(text):
-            class _R:  # the finished dialog only needs .summary()
+            class _R:  # the finished dialog only needs .summary() and .manual
                 def summary(self):
                     return text
+            _R.manual = manual
             done(_R())
             self._load_extras()
 
@@ -1288,6 +1357,7 @@ class CarryOverTab(QWidget):
             self.runner.run(lambda p: self.app.carry.check_waitlist(inst), on_done=done, on_error=lambda _: None)
 
     def show_ready(self, ready: list[Candidate]) -> None:
+        self._ensure_loaded()
         self.ready_waitlist = ready
         if ready:
             names = ", ".join(c.title for c in ready)
@@ -1302,6 +1372,7 @@ class CarryOverTab(QWidget):
         def done(report):
             self.banner.hide()
             QMessageBox.information(self, "Craftd", report.summary())
+            self._manual(report.manual)
             self.mods_changed.emit()
             self._refresh_waitlist()
             if self.detected_for:

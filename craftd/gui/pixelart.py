@@ -107,12 +107,16 @@ def switch(knob: int, on_fill: str, scale: int = 4, dpr: float = 1.0) -> QPixmap
 
 
 @lru_cache(maxsize=16)
-def gear(scale: int = 2, dpr: float = 1.0) -> QPixmap:
+def gear(scale: int = 2, dpr: float = 1.0, on_stone: bool = False) -> QPixmap:
+    """on_stone: lighter grays, so the gear shows up on a stone button (1.8.0)."""
     img = _image(len(GEAR[0]), len(GEAR))
     for y, row in enumerate(GEAR):
         for x, ch in enumerate(row):
             if ch in GEAR_COLORS:
-                img.setPixelColor(x, y, QColor(GEAR_COLORS[ch]))
+                c = QColor(GEAR_COLORS[ch])
+                if on_stone and ch != "#":
+                    c = QColor(*[min(255, round(c.red() * 1.4) + 40)] * 3)
+                img.setPixelColor(x, y, c)
     return _pixmap(img, scale, dpr)
 
 

@@ -169,7 +169,7 @@ class InstanceSettingsDialog(QDialog):
         self.world_box.setMinimumContentsLength(18)
         self.world_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         try:
-            found = worldlib.scan(inst)
+            found = worldlib.scan(inst, sizes=False)
         except OSError:
             found = []
         for w in sorted(found, key=lambda w: -(w.last_played or 0)):

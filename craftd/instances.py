@@ -175,18 +175,37 @@ class InstanceManager:
         self.linked_file = home / "linked.json"
         for d in (self.instances_dir, self.meta_dir):
             d.mkdir(parents=True, exist_ok=True)
+        # 1.7.0: listing is done many times a second while the window updates, so files are only read again
+        # when they changed (by size and modified time). Other launchers' folders (the Modrinth App's database,
+        # ...) can't be checked that cheaply: the window sets external_cache_seconds so they're read at most
+        # every few seconds (0 = every time).
+        self._json_cache: dict[str, tuple[int, int, object]] = {}
+        self.external_cache_seconds = 0.0
+        self._external_cache: tuple[float, object, dict] | None = None
+
+    def _read_json(self, path: Path):
+        """json.loads of a file, reused while the file doesn't change. Raises OSError/ValueError like reading."""
+        st = path.stat()
+        key = str(path)
+        hit = self._json_cache.get(key)
+        if hit and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
+            return hit[2]
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if time.time_ns() - st.st_mtime_ns > 2_000_000_000:  # changed just now: it could again, same size and time
+            self._json_cache[key] = (st.st_size, st.st_mtime_ns, data)
+        else:
+            self._json_cache.pop(key, None)
+        return data
 
     # ---- listing -------------------------------------------------------------
     def list(self) -> list[Instance]:
         out: list[Instance] = []
         for d in sorted(self.instances_dir.iterdir()):
             f = d / INSTANCE_FILE
-            if not f.is_file():
-                continue
             try:
-                data = json.loads(f.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                continue
+                data = self._read_json(f)
+            except (OSError, ValueError):
+                continue  # not an instance folder (or a broken file)
             out.append(
                 Instance(
                     id=data["id"], name=data["name"], game_version=data["game_version"],
@@ -194,8 +213,9 @@ class InstanceManager:
                     kind="craftd", created=data.get("created", 0), loader_version=data.get("loader_version"),
                 )
             )
-        external = self._read_external()
-        for entry in self._linked():
+        linked = self._linked()
+        external = self._read_external_cached(linked)
+        for entry in linked:
             if entry.get("launcher") in EXTERNAL_KEYS:
                 inst = self._external_instance(entry, external)
                 if inst:
@@ -223,6 +243,23 @@ class InstanceManager:
             return data.get("latest") or {}
         except (OSError, ValueError):
             return {}
+
+    def _read_external_cached(self, linked: list[dict]) -> dict:
+        wanted = sorted({(e["launcher"], e["source"]) for e in linked if e.get("launcher") in EXTERNAL_KEYS})
+        if not wanted:
+            return {}
+        now = time.monotonic()
+        hit = self._external_cache
+        if self.external_cache_seconds and hit and hit[1] == wanted and now - hit[0] < self.external_cache_seconds:
+            return hit[2]
+        found = self._read_external()
+        self._external_cache = (now, wanted, found)
+        return found
+
+    def forget_cached(self) -> None:
+        """Read everything again next time (after Craftd itself changed another launcher's files)."""
+        self._json_cache.clear()
+        self._external_cache = None
 
     def _read_external(self) -> dict:
         """Everything in each linked launcher folder, read once per listing: {(launcher, folder): {key: Found}}."""
@@ -322,11 +359,10 @@ class InstanceManager:
 
     # ---- Prism linking ------------------------------------------------------------
     def _linked(self) -> list[dict]:
-        if not self.linked_file.is_file():
-            return []
         try:
-            return json.loads(self.linked_file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            import copy
+            return copy.deepcopy(self._read_json(self.linked_file))  # callers change their copy and save it
+        except (OSError, ValueError):
             return []
 
     def _save_linked(self, entries: list[dict]) -> None:

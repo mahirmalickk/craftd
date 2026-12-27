@@ -33,8 +33,8 @@ from .tabs import CarryOverTab, CrashTab, ModsTab, PacksTab
 from .theme import ThemeManager
 from .grid import (ENTRY_ROLE, ICON_ROLE, PIN_ROLE, PLAY_ROLE, PLAYED_ROLE, SUBTITLE_ROLE, InstanceGrid, default_folder_icon,
                    default_instance_icon, icon_from_data, icon_from_file, icon_from_pixmap)
-from .widgets import BADGE_ROLE, ElidedLabel, FittedLabel
-from .workers import Runner
+from .widgets import BADGE_ROLE, ElidedLabel, FittedLabel, SearchBox
+from .workers import Runner, discard
 
 ICON_FILE = Path(__file__).resolve().parent.parent / "assets" / "craftd.png"
 
@@ -43,6 +43,9 @@ class MainWindow(QMainWindow):
     def __init__(self, app: Craftd, themer: ThemeManager | None = None):
         super().__init__()
         self.app = app
+        # other launchers' folders (the Modrinth App's database, ...) are read at most every 3 s while the window
+        # updates, not several times per click
+        app.manager.external_cache_seconds = 3.0
         if themer is None:
             themer = ThemeManager(QApplication.instance(), app.settings)
             themer.apply()
@@ -66,6 +69,8 @@ class MainWindow(QMainWindow):
         self.parking.hide()
         park = self.parking
         self.shell = None
+        self.cover = None  # the first-start setup or the guide, while one is open (1.8.0)
+        self.offer_tour = False  # start_up() has run
         self.stack: QStackedWidget | None = None  # the empty note / the instance's details (Craftd and Rail)
         self.sidebar = self.splitter = self.grip = self.brand_logo = None  # the Craftd layout's sidebar
         self.sidebar_side = "left"
@@ -92,9 +97,8 @@ class MainWindow(QMainWindow):
         self.list.dropped_on_folder.connect(self.move_to_folder)
         self.list.layout_changed.connect(lambda: self.refresh_instances())
         self.list.play_clicked.connect(self._card_play)
-        self.search = QLineEdit(park)
+        self.search = SearchBox(park)
         self.search.setPlaceholderText("Search instances")
-        self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda text: self.set_filter(text=text))
         self.settings_btn = QPushButton(" Settings", park)
         self.settings_btn.clicked.connect(lambda: self.open_settings())
@@ -187,6 +191,22 @@ class MainWindow(QMainWindow):
         nl.addWidget(not_now)
         self.import_notice.hide()
         self._unimported: list[str] = []
+        # 1.8.0: "Want a tour?", for people updating, and for the guide's second half once there's an instance
+        self.tour_notice = QFrame(park)
+        self.tour_notice.setObjectName("ImportNotice")
+        self.tour_label = QLabel()
+        self.tour_label.setWordWrap(True)
+        self.tour_btn = QPushButton("Show Me Around")
+        self.tour_btn.setProperty("primary", True)
+        self.tour_btn.clicked.connect(self._take_tour)
+        tour_no = QPushButton("Not Now")
+        tour_no.clicked.connect(self.dismiss_tour)
+        tl = QHBoxLayout(self.tour_notice)
+        tl.setContentsMargins(12, 8, 12, 8)
+        tl.addWidget(self.tour_label, 1)
+        tl.addWidget(self.tour_btn)
+        tl.addWidget(tour_no)
+        self.tour_notice.hide()
         self.statusBar().showMessage(f"Craftd {__version__}")
         # the status bar's right side: playtime (like Prism's)
         self.playtime_label = FittedLabel()  # in full when there's room; "…" rather than a wider window
@@ -208,6 +228,7 @@ class MainWindow(QMainWindow):
         if app.settings.check_waitlist_on_start:
             self._check_waitlists()
         self._find_old_modpacks()
+        self._find_missing_logos()
         self.setAcceptDrops(True)  # modpacks, instance zips, mods, packs and worlds (1.6.4)
         from .dropzone import DropOverlay
         self.drop_overlay = DropOverlay(self)
@@ -215,7 +236,7 @@ class MainWindow(QMainWindow):
     # ---- layouts (Settings → Layout) --------------------------------------------------------------------
     SHARED = ("section", "back_btn", "list", "search", "settings_btn", "account_btn", "title", "subtitle",
               "detail_icon", "launch_btn", "folder_btn", "remove_btn", "more_btn", "tabs", "empty_note",
-              "import_notice", "play_last_btn", "inst_settings_btn")
+              "import_notice", "play_last_btn", "inst_settings_btn", "tour_notice")
 
     GRID_KEYS = {Qt.Key.Key_Return: "_enter_pressed", Qt.Key.Key_Enter: "_enter_pressed",
                  Qt.Key.Key_F2: "_rename_selected", Qt.Key.Key_Delete: "_delete_selected"}
@@ -229,7 +250,7 @@ class MainWindow(QMainWindow):
         for key, method in (("Ctrl+N", "new_instance"), ("Ctrl+F", "focus_search"), ("Ctrl+L", "play_last"),
                             ("Ctrl+,", "open_settings")):
             sc = QShortcut(QKeySequence(key), self)
-            sc.activated.connect(lambda m=method: getattr(self, m)())
+            sc.activated.connect(lambda m=method: getattr(self, m)() if self.cover is None else None)
         self.list.installEventFilter(self)
 
     def eventFilter(self, obj, event) -> bool:
@@ -246,10 +267,10 @@ class MainWindow(QMainWindow):
         from ..dropped import classify
         from .dropzone import dropped_paths, hint
         paths = dropped_paths(event)
-        if not paths:
+        if not paths or self.cover is not None:
             return
         self._dragged = [classify(p) for p in paths]
-        text, ok = hint(self._dragged, self.current())
+        text, ok = hint(self._dragged, self.current(), getattr(self.app.client, "has_curseforge", False))
         self.drop_overlay.show_hint(text, ok)
         event.acceptProposedAction()
 
@@ -294,8 +315,8 @@ class MainWindow(QMainWindow):
             self._import_worlds(inst, by_kind["world"])
         for path in by_kind.get("instance", []):
             self._import_instance_zip(path)
-        if "curseforge" in by_kind:
-            notes.append("CurseForge modpacks need CurseForge support, which comes in Craftd 1.7.0. For now, install "
+        if "curseforge" in by_kind and not getattr(self.app.client, "has_curseforge", False):
+            notes.append("This copy of Craftd has no CurseForge key, so it can't install CurseForge modpacks. Install "
                          "it in the CurseForge app or Prism, then bring it in with Import from.")
         if "datapack" in by_kind:
             notes.append("Data packs go inside a world: in the Worlds tab, pick the world, press Show in Folder and "
@@ -306,7 +327,9 @@ class MainWindow(QMainWindow):
                            "shaders and worlds.")
         if notes:
             QMessageBox.information(self, "Craftd", "\n\n".join(notes))
-        for path in by_kind.get("modpack", []):  # last: each opens its own window
+        packs = by_kind.get("modpack", []) + (by_kind.get("curseforge", [])
+                                              if getattr(self.app.client, "has_curseforge", False) else [])
+        for path in packs:  # last: each opens its own window
             self.import_mrpack(str(path))
 
     def _import_worlds(self, inst: Instance, paths) -> None:
@@ -403,8 +426,7 @@ class MainWindow(QMainWindow):
         self.sidebar = self.splitter = self.grip = self.brand_logo = None
         self.search.blockSignals(True)
         self.search.clear()
-        self.search.setMinimumWidth(0)
-        self.search.setMaximumWidth(16777215)
+        self.search.fit()
         self.search.blockSignals(False)
         self.filter_text, self.filter_kind, self.sort_key = "", "all", None
         shell = SHELLS[name](self)
@@ -414,12 +436,13 @@ class MainWindow(QMainWindow):
         cl = QVBoxLayout(central)
         cl.setContentsMargins(0, 0, 0, 0)
         cl.setSpacing(0)
+        cl.addWidget(self.tour_notice)
         cl.addWidget(self.import_notice)
         cl.addWidget(body, 1)
         self.setCentralWidget(central)  # the old arrangement goes; the shared pieces are already out of it
         for attr in self.SHARED:  # reparenting hides a widget: show the ones this layout uses
             w = getattr(self, attr)
-            if w.parent() is not self.parking and attr not in ("back_btn", "import_notice", "play_last_btn"):
+            if w.parent() is not self.parking and attr not in ("back_btn", "import_notice", "play_last_btn", "tour_notice"):
                 w.show()
         self.list.set_mode(shell.grid_mode, s.tile_size)
         self.statusBar().setVisible(s.status_bar)
@@ -428,6 +451,7 @@ class MainWindow(QMainWindow):
             self.refresh_instances()
             self.update_account_button()
             self.update_import_notice()
+            self.update_tour_notice()
         shell.games_changed()
 
     def build_stack(self, icon: bool = False, more: bool = False) -> QStackedWidget:
@@ -557,6 +581,8 @@ class MainWindow(QMainWindow):
         self.list.setCurrentRow(row)
         self.list.blockSignals(False)
         self._show(by_id.get(current))
+        if self.app.settings.guide == "started":
+            self.update_tour_notice()
 
     def instance_pixmap(self, inst: Instance, size: int):
         """A custom icon picked in Craftd, else the picture its own launcher shows (Prism/MultiMC's icon, the
@@ -985,12 +1011,14 @@ class MainWindow(QMainWindow):
     def import_mrpack(self, path: str | None = None) -> None:
         from .. import mrpack
         if path is None:
-            path, _ = QFileDialog.getOpenFileName(self, "Open a modpack file", str(Path.home()),
-                                                  "Modrinth modpack (*.mrpack)")
+            kinds = "Modrinth modpack (*.mrpack)"
+            if getattr(self.app.client, "has_curseforge", False):
+                kinds = "Modpacks (*.mrpack *.zip);;Modrinth modpack (*.mrpack);;CurseForge modpack (*.zip)"
+            path, _ = QFileDialog.getOpenFileName(self, "Open a modpack file", str(Path.home()), kinds)
             if not path:
                 return
         try:
-            index = mrpack.read_index(Path(path))
+            index = mrpack.open_index(self.app.client, Path(path))
         except mrpack.PackError as exc:
             self._error(str(exc))
             return
@@ -1123,6 +1151,10 @@ class MainWindow(QMainWindow):
         self.activateWindow()
         if not message.startswith("launch "):
             return
+        if self.cover is not None:
+            if not hasattr(self.cover, "finish"):  # the setup: it's not ready to play yet
+                return
+            self.cover.finish()  # the guide
         inst_id = message[len("launch "):].strip()
         inst = self.app.manager.get(inst_id)
         if inst is None:
@@ -1203,6 +1235,46 @@ class MainWindow(QMainWindow):
 
         self.runner.run(work, on_done=done, on_error=lambda _m: None)
 
+    def _find_missing_logos(self) -> None:
+        """CurseForge modpacks installed before 1.7.1 can be missing their logo: get it in the background, once per
+        instance (and never over an icon you picked)."""
+        from ..log import log
+        from ..packupdate import find_missing_logo, needs_logo
+        if not getattr(self.app.client, "has_curseforge", False):
+            return
+        icons = self.app.folders.instance_icons
+        todo = [i for i in self.app.manager.list() if i.kind == "craftd" and i.id not in icons and needs_logo(i)]
+        if not todo:
+            return
+        packs, logos = self.app.home / "cache" / "modpacks", self.app.home / "cache" / "logos"
+
+        def work(_p):
+            found = {}
+            for inst in todo:
+                try:
+                    logo = find_missing_logo(inst, self.app.client, packs, logos)
+                except Exception as exc:  # offline, or CurseForge is down: tried again next time Craftd starts
+                    log.warning("Couldn't get the logo for %s: %s", inst.name, exc)
+                    continue
+                if logo:
+                    found[inst.id] = logo
+            return found
+
+        def done(found):
+            changed = False
+            for inst_id, logo in found.items():
+                if inst_id in self.app.folders.instance_icons or self.app.manager.get(inst_id) is None:
+                    continue  # you picked an icon, or deleted it, in the meantime
+                try:
+                    self.app.folders.set_instance_icon(inst_id, logo)
+                    changed = True
+                except (OSError, ValueError) as exc:
+                    log.warning("Couldn't use the logo %s: %s", logo, exc)
+            if changed:
+                self.refresh_instances()
+
+        self.runner.run(work, on_done=done, on_error=lambda _m: None)
+
     def change_version(self) -> None:
         inst = self.current()
         if not inst:
@@ -1257,6 +1329,12 @@ class MainWindow(QMainWindow):
         def copied(new):
             if not own.is_default:  # the copy keeps this instance's own settings
                 self.app.instance_settings.set(new.id, own)
+            icon = self.app.folders.icon_path(self.app.folders.instance_icons.get(inst.id, ""))
+            if icon:  # and its icon, like a modpack's logo (1.7.1)
+                try:
+                    self.app.folders.set_instance_icon(new.id, icon)
+                except (OSError, ValueError):
+                    pass
             self.refresh_instances(select_id=new.id)
 
         self.runner.run(lambda p: (p(f"Copying {inst.name}…"), self.app.manager.copy(inst, name.strip()))[1],
@@ -1362,6 +1440,58 @@ class MainWindow(QMainWindow):
             pass
         self.import_notice.hide()
 
+    # ---- the first start and the guide (1.8.0) -------------------------------------------------------------
+    def start_up(self) -> None:
+        """Called once, when Craftd's window opens: the setup the first time (or if it was closed halfway); after
+        an update, an offer to take the tour."""
+        from ..firststart import is_first_start
+        self.offer_tour = True
+        if self.app.settings.setup == "started" or (not self.app.settings.setup and is_first_start(self.app)):
+            self.start_setup()
+        else:
+            self.update_tour_notice()
+
+    def start_setup(self) -> None:
+        from .setup import SetupCover
+        if self.cover is None:
+            SetupCover(self).open()
+
+    def start_guide(self, only: str | None = None, start: str | None = None) -> None:
+        """The whole guide, one step of it (`only`), or its second part (start="first")."""
+        from .guide import Guide
+        if self.cover is None:
+            self.tour_notice.hide()
+            Guide(self, only=only, start=start).open()
+
+    def save_settings(self) -> None:
+        try:
+            self.app.settings.save(self.app.home)
+        except OSError:
+            pass
+
+    def update_tour_notice(self) -> None:
+        """People who already used Craftd never see the setup: offer them the tour once. And after a guide without
+        any instances, its second half once there is one."""
+        s = self.app.settings
+        text = ""
+        if self.cover is None and self.offer_tour:
+            if s.guide == "started" and self.instances:
+                text = "You have your first instance. Want to see what you can do with it?"
+            elif not s.setup and not s.guide:
+                text = "New in 1.8.0: a quick tour of Craftd. It takes about a minute, and it's in Settings → Guide too."
+        self.tour_label.setText(text)
+        self.tour_notice.setVisible(bool(text))
+
+    def _take_tour(self) -> None:
+        half = self.app.settings.guide == "started"
+        self.app.settings.setup = "done"
+        self.start_guide(start="first" if half else None)
+
+    def dismiss_tour(self) -> None:
+        self.app.settings.setup = self.app.settings.guide = "done"
+        self.save_settings()
+        self.tour_notice.hide()
+
     def unlink_instance(self) -> None:
         inst = self.current()
         if inst and QMessageBox.question(
@@ -1432,7 +1562,8 @@ class MainWindow(QMainWindow):
             self.refresh_instances()
 
     def open_settings(self, page: str = "General") -> None:
-        if SettingsDialog(self.app, self.themer, self, page=page).exec():
+        dialog = SettingsDialog(self.app, self.themer, self, page=page)
+        if dialog.exec():
             s = self.app.settings
             if s.layout != self.shell.name:  # Layout: a different layout
                 self.apply_layout()
@@ -1447,6 +1578,10 @@ class MainWindow(QMainWindow):
             if self.tabs.currentWidget() is self.carry_tab:
                 self.carry_tab.ensure_detected()
         self.update_account_button()
+        then = dialog.then
+        discard(dialog, dialog.runner, dialog.skins_panel.runner)
+        if then:  # Settings → Guide: once Settings has closed
+            then()
 
     def _set_brand_logo(self) -> None:
         from . import theme
@@ -1496,7 +1631,7 @@ class MainWindow(QMainWindow):
         """Mahir's gear, one art pixel per font pixel: 2× normally, 3× with Large text (1× with a system font)."""
         from . import pixelart, theme
         scale = max(1, round(theme.px("button") / 9)) if theme.is_pixel() else 1
-        pm = pixelart.gear(scale, self.devicePixelRatioF())
+        pm = pixelart.gear(scale, self.devicePixelRatioF(), on_stone=theme.is_dark())
         self.settings_btn.setIcon(QIcon(pm))
         self.settings_btn.setIconSize(pm.deviceIndependentSize().toSize())
         if hasattr(self, "inst_settings_btn"):  # made a little later in __init__
@@ -1508,6 +1643,7 @@ class MainWindow(QMainWindow):
         self._set_settings_icon()
         if self.shell is not None:
             self.shell.retheme()  # Rail: its icons' black lines are gray in Netherite
+            self.update_account_button()  # the square next to Sign In is drawn in the theme's color
         self.mods_tab.retheme()
         self.packs_tab.retheme()
         self.carry_tab.retheme()
@@ -1529,6 +1665,8 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "Craftd", message)
 
     def closeEvent(self, event) -> None:
+        if self.cover is not None:
+            self.cover.window_closing()
         self.notes_tab.save()
         self._game_timer.stop()  # a running game keeps going: it doesn't need Craftd
         for inst_id, game in list(self.running.items()):  # count its playtime up to now
@@ -1568,6 +1706,7 @@ def run() -> int:
     single.message.connect(window.handle_message)
     window.fit_to_screen()
     window.show()
+    window.start_up()  # the setup, the first time (1.8.0)
     if launch_id:
         QTimer.singleShot(400, lambda: window.handle_message(f"launch {launch_id}"))
     return qt_app.exec()

@@ -1,4 +1,4 @@
-"""Browse Modpacks: find a modpack on Modrinth and install it as a new Prism/MultiMC instance."""
+"""Browse Modpacks: find a modpack on Modrinth (or CurseForge, 1.7.0) and install it as a new Craftd instance."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QButtonGroup, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMessageBox, QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
@@ -15,6 +15,7 @@ from ..instances import LOADER_LABELS
 from ..modrinth import primary_file
 from .browser import SORTS, IconLoader, short_number
 from .dialogs import _muted, fit_combo
+from .widgets import SearchBox, add_search, room_for_everything
 from .workers import Runner
 
 HIT_ROLE = Qt.ItemDataRole.UserRole + 20
@@ -45,9 +46,28 @@ class ModpacksDialog(QDialog):
         title.setObjectName("DialogTitle")
         sub = _muted("Whole sets of mods, picked by their makers. Installing one makes a new Craftd instance, "
                      "ready to launch.")
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Search Modrinth modpacks")
-        self.search.setClearButtonEnabled(True)
+        self.search = SearchBox()
+        # Modrinth | CurseForge (only when this copy of Craftd has a CurseForge key)
+        self.source = "modrinth"
+        self.source_group = QButtonGroup(self)
+        self.source_btns = {}
+        for key, label in (("modrinth", "Modrinth"), ("curseforge", "CurseForge")):
+            btn = QPushButton(label)
+            btn.setObjectName("Chip")
+            btn.setCheckable(True)
+            btn.setChecked(key == "modrinth")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.source_group.addButton(btn)
+            self.source_btns[key] = btn
+        self.source_group.buttonClicked.connect(
+            lambda b: self.set_source(next(k for k, x in self.source_btns.items() if x is b)))
+        self.source_row = QWidget()
+        sr = QHBoxLayout(self.source_row)
+        sr.setContentsMargins(0, 0, 0, 0)
+        for btn in self.source_btns.values():
+            sr.addWidget(btn)
+        self.source_row.setVisible(getattr(app.client, "has_curseforge", False))
+        self._placeholder()
         self.loader = QComboBox()
         self.loader.addItem("Any loader", None)
         for key in PACK_LOADERS:
@@ -64,7 +84,7 @@ class ModpacksDialog(QDialog):
         for combo in (self.loader, self.mc, self.sort):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         toolbar = QHBoxLayout()
-        toolbar.addWidget(self.search, 1)
+        add_search(toolbar, self.search)
         toolbar.addWidget(self.loader)
         toolbar.addWidget(self.mc)
         toolbar.addWidget(self.sort)
@@ -127,6 +147,8 @@ class ModpacksDialog(QDialog):
         row.addWidget(self.link_btn)
         row.addStretch(1)
         row.addWidget(self.install_btn)
+        # room for both buttons, also with Large text
+        self.detail.setMinimumWidth(max(400, self.link_btn.sizeHint().width() + self.install_btn.sizeHint().width() + 48))
         dl.addLayout(row)
         self._show_detail(None)
 
@@ -134,15 +156,21 @@ class ModpacksDialog(QDialog):
         split.addWidget(left)
         split.addWidget(self.detail)
         split.setChildrenCollapsible(False)
+        split.setObjectName("Gap")  # the two frames don't touch
+        split.setHandleWidth(10)
         split.setStretchFactor(0, 3)  # extra room goes mostly to the list
         split.setStretchFactor(1, 2)
         split.setSizes([560, 460])
 
         layout = QVBoxLayout(self)
-        layout.addWidget(title)
+        head = QHBoxLayout()  # the switch sits by the title, like in Add Mods: the row below has no room for it
+        head.addWidget(title, 1)
+        head.addWidget(self.source_row)
+        layout.addLayout(head)
         layout.addWidget(sub)
         layout.addLayout(toolbar)
         layout.addWidget(split, 1)
+        room_for_everything(self, 720)
 
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -154,6 +182,26 @@ class ModpacksDialog(QDialog):
         self.new_search()
 
     # ---- searching -------------------------------------------------------------------------------
+    @property
+    def site(self) -> str:
+        return "CurseForge" if self.source == "curseforge" else "Modrinth"
+
+    def _placeholder(self) -> None:
+        self.search.setPlaceholderText(f"Search {self.site} modpacks")
+        self.link_btn.setText(f"View on {self.site} ↗") if hasattr(self, "link_btn") else None
+
+    def set_source(self, source: str) -> None:
+        if source == "curseforge" and not getattr(self.app.client, "has_curseforge", False):
+            source = "modrinth"
+        if source == self.source:
+            return
+        self.source = source
+        self.source_btns[source].setChecked(True)
+        self._placeholder()
+        self.list.setCurrentRow(-1)
+        self._show_detail(None)
+        self.new_search()
+
     def new_search(self) -> None:
         self._token += 1
         self.hits, self.total = [], 0
@@ -167,10 +215,12 @@ class ModpacksDialog(QDialog):
         self.status.setText("Searching…")
         self.more_btn.setEnabled(False)
 
+        source = self.source
+
         def work(_p):
             return self.app.client.search(query, [loader] if loader else PACK_LOADERS, mc, self.PAGE_SIZE, offset,
                                           index=sort if (query or sort != "relevance") else "downloads",
-                                          project_type="modpack")
+                                          project_type="modpack", source=source)
 
         def done(result):
             if token != self._token:
@@ -186,14 +236,15 @@ class ModpacksDialog(QDialog):
         def failed(msg):
             if token == self._token:
                 self.more_btn.setEnabled(True)
-                self.status.setText(f"Couldn't search Modrinth: {msg}")
+                self.status.setText(f"Couldn't search {self.site}: {msg}")
 
         self.runner.run(work, on_done=done, on_error=failed, progress=lambda _m: None)
 
     def _add(self, hit: dict) -> None:
         self.hits.append(hit)
-        loaders = [LOADER_LABELS[c] for c in hit.get("display_categories") or hit.get("categories") or []
-                   if c in LOADER_LABELS]
+        tags = hit.get("loaders") if hit.get("source") == "curseforge" else \
+            hit.get("display_categories") or hit.get("categories") or []
+        loaders = [LOADER_LABELS[c] for c in tags or [] if c in LOADER_LABELS]
         line2 = f"by {hit.get('author', '?')} · {short_number(hit.get('downloads', 0))} downloads"
         if loaders:
             line2 += " · " + ", ".join(loaders)
@@ -293,7 +344,9 @@ class ModpacksDialog(QDialog):
 
     def _open_link(self) -> None:
         hit = self.current_hit()
-        if hit:
+        if hit and hit.get("page_url"):
+            QDesktopServices.openUrl(QUrl(hit["page_url"]))
+        elif hit:
             QDesktopServices.openUrl(QUrl(f"https://modrinth.com/modpack/{hit.get('slug') or hit['project_id']}"))
 
     # ---- installing --------------------------------------------------------------------------------
@@ -309,6 +362,9 @@ class ModpacksDialog(QDialog):
 
         def get_pack(progress):
             f = primary_file(version)
+            if not f.get("url"):
+                raise ValueError("This modpack's author only allows downloads from the CurseForge website. Download "
+                                 "the zip there (View on CurseForge) and drop it on Craftd.")
             dest = app.home / "cache" / "modpacks" / f["filename"]
             if not dest.is_file():
                 progress(f"Downloading the modpack ({f['filename']})…")
@@ -316,7 +372,8 @@ class ModpacksDialog(QDialog):
             return dest
 
         dialog = ModpackInstallDialog(app, self.runner, name or hit.get("title") or "modpack", get_pack, name or None,
-                                      icon=self.icons.pixmaps.get(hit.get("icon_url")), parent=self)
+                                      icon=self.icons.pixmaps.get(hit.get("icon_url")), parent=self,
+                                      origin=version)
         dialog.exec()
         if dialog.installed:
             self.installed = dialog.installed

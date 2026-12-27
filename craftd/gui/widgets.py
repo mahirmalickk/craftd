@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt
+from functools import wraps
+
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
-from PySide6.QtWidgets import (QCheckBox, QLabel, QLayout, QSizePolicy, QStackedWidget, QStyle, QStyledItemDelegate,
-                               QStyleOptionButton, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QHeaderView, QLabel, QLayout, QLineEdit, QSizePolicy, QStackedWidget, QStyle,
+                               QStyledItemDelegate, QStyleOptionButton, QWidget)
 
 from . import theme
 
@@ -33,6 +35,23 @@ def wrap_words(text: str, fm: QFontMetrics, width: int, sep: str = " ") -> list[
         else:
             lines.append(word)
     return lines
+
+
+def fills_table(method):
+    """For a method that fills self.table row by row: the columns that fit their text are measured once, at the end.
+    Qt measures them again for every cell that's set otherwise, which took seconds with hundreds of mods (1.8.1)."""
+    @wraps(method)
+    def fill(self, *args, **kwargs):
+        header, mode = self.table.horizontalHeader(), QHeaderView.ResizeMode
+        cols = [c for c in range(self.table.columnCount()) if header.sectionResizeMode(c) == mode.ResizeToContents]
+        for c in cols:
+            header.setSectionResizeMode(c, mode.Fixed)
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            for c in cols:
+                header.setSectionResizeMode(c, mode.ResizeToContents)
+    return fill
 
 
 class InstanceDelegate(QStyledItemDelegate):
@@ -90,13 +109,10 @@ class InstanceDelegate(QStyledItemDelegate):
         r = option.rect.adjusted(0, 2, -2, -2)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        painter.setPen(Qt.PenStyle.NoPen)
         if selected or hover:
-            painter.setBrush(QColor(theme.color("selected" if selected else "hover")))
-            painter.drawRoundedRect(QRectF(r), 8, 8)
+            painter.fillRect(r, QColor(theme.color("selected" if selected else "hover")))
         if selected:
-            painter.setBrush(QColor(theme.color("accent")))
-            painter.drawRoundedRect(QRectF(r.left(), r.top() + 9, 3, r.height() - 18), 1.5, 1.5)
+            painter.fillRect(QRect(r.left(), r.top(), 4, r.height()), QColor(theme.color("accent")))
 
         name_f, sub_f, badge_f = self._fonts(option.font)
         name_lines, sub_lines, _ = self.layout(index, option.rect.width(), option.font)
@@ -108,8 +124,7 @@ class InstanceDelegate(QStyledItemDelegate):
             bm = QFontMetrics(badge_f)
             badge_w = bm.horizontalAdvance(badge) + 14
             pill = QRect(text.right() - badge_w, text.top() + (name_h - bm.height() - 4) // 2, badge_w, bm.height() + 4)
-            painter.setBrush(QColor(theme.color("accent")))
-            painter.drawRoundedRect(QRectF(pill), pill.height() / 2, pill.height() / 2)
+            painter.fillRect(pill, QColor(theme.color("accent")))
             painter.setFont(badge_f)
             painter.setPen(QColor(theme.color("on_accent")))
             painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, badge)
@@ -346,3 +361,49 @@ class WrapCheckBox(QCheckBox):
             painter.setPen(QColor(theme.color("accent")))
             painter.drawLine(r.left(), r.bottom() + 1, r.right(), r.bottom() + 1)
         painter.end()
+
+
+def room_for_everything(window: QWidget, width: int) -> None:
+    """At least `width` wide, wider if its rows need it (Large text), and tall enough for text that wraps."""
+    layout = window.layout()
+    layout.activate()
+    screen = window.screen()
+    most = screen.availableGeometry().width() - 40 if screen else 1200
+    window.setMinimumWidth(min(max(width, layout.totalMinimumSize().width()), max(width, most)))
+    if layout.hasHeightForWidth():
+        need = layout.totalHeightForWidth(max(window.width(), window.minimumWidth()))
+        if window.height() < need:
+            window.resize(max(window.width(), window.minimumWidth()), need)
+
+
+class SearchBox(QLineEdit):
+    """A search bar with a sensible width (1.8.2): it shrinks in a narrow window, but in a wide one it stops growing
+    once there's room for its hint and a longish search. Add it with add_search()."""
+
+    LETTERS = 32  # room for a search this long
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setClearButtonEnabled(True)
+
+    def fit(self) -> None:
+        fm = self.fontMetrics()
+        self.setMinimumWidth(fm.horizontalAdvance("n" * 9) + 2 * fm.height())
+        self.setMaximumWidth(max(fm.horizontalAdvance("n" * self.LETTERS),
+                                 fm.horizontalAdvance(self.placeholderText())) + 2 * fm.height() + 24)
+
+    def setPlaceholderText(self, text: str) -> None:  # noqa: N802
+        super().setPlaceholderText(text)
+        self.fit()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):  # Settings → Appearance → Text size
+            self.fit()
+
+
+def add_search(row, box: SearchBox) -> None:
+    """Put a search bar in a toolbar: the room it doesn't take stays empty, between it and what comes next."""
+    box.fit()
+    row.addWidget(box, 1000)
+    row.addStretch(1)

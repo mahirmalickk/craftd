@@ -32,7 +32,7 @@ class ExportModListDialog(QDialog):
         self.versions = QCheckBox("Versions")
         self.versions.setChecked(True)
         self.files = QCheckBox("File names")
-        self.links = QCheckBox("Modrinth links")
+        self.links = QCheckBox("Links")
         self.links.setChecked(True)
         self.off = QCheckBox("Turned-off mods")
         off_count = sum(not m.enabled for m in mods)

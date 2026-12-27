@@ -90,6 +90,15 @@ def default_folder(launcher: str) -> Path | None:
     return next((c for c in candidates if looks_like(launcher, c)), None)
 
 
+def external_folder(settings, launcher: str) -> Path | None:
+    """The folder to read for the Minecraft Launcher, the Modrinth App or CurseForge: the one picked before, or
+    where the launcher normally keeps things."""
+    saved = getattr(settings, f"{launcher}_folder", "")
+    if saved and looks_like(launcher, Path(saved)):
+        return Path(saved)
+    return default_folder(launcher)
+
+
 def looks_like(launcher: str, folder: Path) -> bool:
     """Is this the right kind of folder for the launcher?"""
     try:

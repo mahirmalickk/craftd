@@ -354,7 +354,7 @@ def test_dropping_files_on_the_window(app, fake, tmp_path, monkeypatch):
     assert (inst.game_dir / "mods" / jar.name).is_file()
     assert (inst.game_dir / "resourcepacks" / "Faithful.zip").is_file()
     assert (inst.game_dir / "shaderpacks" / "BSL.zip").is_file()
-    assert notes and "1.7.0" in notes[-1]
+    assert notes and "no CurseForge key" in notes[-1]  # 1.7.0: needs a key
 
 
 def test_dropping_a_modpack_installs_it(app, fake, packs, monkeypatch):

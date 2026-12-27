@@ -2,7 +2,7 @@
 
     modpack      .mrpack, or a zip with modrinth.index.json → installed as a new instance
     instance     a Prism / MultiMC "Export Instance" zip (mmc-pack.json inside) → a new Craftd instance
-    curseforge   a CurseForge modpack zip (manifest.json) → needs CurseForge support (1.7.0)
+    curseforge   a CurseForge modpack zip (manifest.json) → installed as a new instance (1.7.0, with a key)
     mod          .jar → the selected instance's mods
     resourcepack zip with pack.mcmeta and assets/ → resource packs
     shaderpack   zip with a shaders/ folder → shaders

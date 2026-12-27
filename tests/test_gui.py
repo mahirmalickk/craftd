@@ -71,6 +71,7 @@ def test_carry_over_flow_in_window(qapp, app, fake, setup_262, boxes):
     settle(qapp, win2)
     assert win2.ready_counts == {target.id: 1}
     win2.list.setCurrentRow([i.id for i in win2.instances].index(target.id))
+    win2.tabs.setCurrentWidget(win2.carry_tab)  # 1.7.0: the tab fills in when it's opened
     settle(qapp, win2)
     assert not win2.carry_tab.banner.isHidden()
     win2.carry_tab.banner_btn.click()

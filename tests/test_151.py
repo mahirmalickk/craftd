@@ -234,10 +234,11 @@ def test_swap_views_is_remembered(editor, app):
 
 
 def test_color_window_has_green_arrows(editor):
-    from craftd.gui.theme import UI_ART
+    """Since 1.8.2 every number box has them, so they're in Craftd's own style sheet."""
+    from craftd.gui.theme import PALETTES, UI_ART, build_stylesheet
     dlg = editor.color_dialog()
-    sheet = dlg.styleSheet()
-    assert "#5cb85c" in sheet and "QSpinBox::up-button" in sheet
+    sheet = build_stylesheet(PALETTES["dark"], "Monocraft", 1.0, True)
+    assert "QSpinBox::up-button" in sheet and "arrow-button.png" in sheet and not dlg.styleSheet()
     for name in ("spin-up", "spin-down"):
         assert (UI_ART / f"{name}.png").is_file() and (UI_ART / f"{name}@2x.png").is_file()
         assert (UI_ART / f"{name}.png").as_posix() in sheet

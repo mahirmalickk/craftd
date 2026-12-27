@@ -511,6 +511,7 @@ class Launcher:
                 details = self._with_loader(inst, details, java, progress, cancel, report(750, 980))
             except GameFilesError as exc:
                 raise LaunchError(str(exc)) from exc
+        self.games.save_checked()  # the loader's libraries were checked too: remember them for next time
         if cancel and cancel.is_set():
             raise LaunchError("Cancelled.")
         game_dir = inst.game_dir

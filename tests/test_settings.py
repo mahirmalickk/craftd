@@ -92,7 +92,7 @@ def test_settings_window_pages_save_and_apply(app, setup_262, monkeypatch):
     dlg = SettingsDialog(app, win.themer, win)
     assert [dlg.nav.item(i).text() for i in range(dlg.nav.count())] == \
         ["General", "Accounts", "Skins", "Appearance", "Layout", "Java", "Memory", "Mods", "Carry Over", "Storage", "Network",
-         "About"]
+         "Guide", "About"]
     dlg.nav.setCurrentRow(6)
     assert dlg.pages.currentIndex() == 6
     assert not dlg.proxy_host.isEnabled()

@@ -56,6 +56,10 @@ class Settings:
     curseforge_folder: str = ""  # CurseForge's Instances folder
     # Prism/MultiMC instance folders the "Found N instances… Import from" note was dismissed for
     dismissed_imports: list = field(default_factory=list)
+    # 1.8.0: the first-start setup ("" = not offered yet, "started", "done") and the guide ("" = not seen yet,
+    # "started" = its second half waits for your first instance, "done")
+    setup: str = ""
+    guide: str = ""
     # Mods
     stable_first: bool = True  # pick full releases over betas when both exist
     auto_dependencies: bool = True

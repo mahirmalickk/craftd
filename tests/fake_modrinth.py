@@ -143,8 +143,10 @@ class FakeModrinth:
                              "date_modified": "2026-11-10T00:00:00Z"})
         return {"hits": hits[offset: offset + limit], "total_hits": len(hits)}
 
-    def download(self, url, dest: Path, expected_sha1=None, progress=None):
+    def download(self, url, dest: Path, expected_sha1=None, progress=None, headers=None, header_hosts=()):
         self._check("download")
+        self.download_headers = getattr(self, "download_headers", {})
+        self.download_headers[url] = dict(headers or {})
         data = self.blobs[url]
         if expected_sha1 and hashlib.sha1(data).hexdigest() != expected_sha1:
             raise ModrinthError("Checksum mismatch")

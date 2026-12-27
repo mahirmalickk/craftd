@@ -123,8 +123,9 @@ def shader_mod_name(inst: Instance) -> str:
 
 
 class PackInstaller:
-    def __init__(self, client: ModrinthClient):
+    def __init__(self, client: ModrinthClient, cache=None):
         self.client = client
+        self.cache = cache  # a mods.HashCache: packs are hashed again only when they change
         self.stable_first = True  # Settings → Mods
 
     def versions(self, inst: Instance, kind: PackKind, project_id: str) -> list[dict]:
@@ -144,9 +145,11 @@ class PackInstaller:
         for p in installed(inst, kind):
             if p.path.is_file():
                 try:
-                    hashes[sha1_file(p.path)] = p
+                    hashes[self.cache.file_sha1(p.path) if self.cache else sha1_file(p.path)] = p
                 except OSError:
                     pass
+        if self.cache:
+            self.cache.save(if_changed=True)
         if not hashes:
             return set()
         try:

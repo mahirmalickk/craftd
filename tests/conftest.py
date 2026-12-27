@@ -22,6 +22,10 @@ def no_real_launchers(tmp_path_factory, monkeypatch):
     for var in ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME", "XDG_DATA_HOME"):
         monkeypatch.setenv(var, str(fake_home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    # ...nor the real CurseForge: a curseforge.key on a developer's PC must not send tests to the real API
+    monkeypatch.delenv("CRAFTD_CURSEFORGE_KEY", raising=False)
+    import craftd.curseforge
+    monkeypatch.setattr(craftd.curseforge, "load_key", lambda: "")
 
 
 @pytest.fixture
@@ -98,3 +102,23 @@ def install_windows(monkeypatch):
 
     monkeypatch.setattr(ModpackInstallDialog, "exec", run)
     return seen
+
+
+@pytest.fixture(autouse=True, scope="module")
+def no_leftover_windows():
+    """Delete a test file's windows when it's done. Closed windows still get restyled on every theme switch, so
+    hundreds of them made the later tests several times slower (1.8.3)."""
+    yield
+    if "PySide6.QtWidgets" not in sys.modules:
+        return
+    import shiboken6
+    from PySide6.QtCore import QThreadPool
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    if app is None:
+        return
+    QThreadPool.globalInstance().waitForDone(5000)
+    app.processEvents()
+    for window in app.topLevelWidgets():
+        if shiboken6.isValid(window) and window.parent() is None:
+            shiboken6.delete(window)

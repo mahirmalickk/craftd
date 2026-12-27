@@ -128,3 +128,49 @@ def test_last_successful_start_is_a_safety_net(app, tmp_path):
     assert app.installer.check_instance(inst) == []
     (logs / "latest.log").write_text("Mod loading has failed\n\t\tHidden Helper 2.0 (hidden_helper)\n")
     assert len(app.installer.check_instance(inst)) == 1  # a failed start proves nothing
+
+
+def _raw_jar(folder, name, toml_text):
+    import zipfile
+    with zipfile.ZipFile(folder / name, "w") as zf:
+        zf.writestr("META-INF/neoforge.mods.toml", toml_text)
+
+
+def test_plain_dependencies_list_is_read(tmp_path):
+    """1.7.0: a jar in ATM10 writes [[dependencies]] (a plain list) instead of [[dependencies.<modId>]]."""
+    _raw_jar(tmp_path, "odd.jar", """
+modLoader = "javafml"
+loaderVersion = "[1,)"
+[[mods]]
+modId = "oddmod"
+version = "1.0"
+[[dependencies]]
+modId = "missinglib"
+type = "required"
+versionRange = "[1,)"
+""")
+    issues = issues_for(tmp_path, game="1.21.1", loader="neoforge", loader_version="21.1.268", label="NeoForge")
+    assert any("missinglib" in i.message.lower() for i in issues)
+
+
+def test_single_dependency_table_is_read(tmp_path):
+    _raw_jar(tmp_path, "single.jar", """
+[[mods]]
+modId = "single"
+version = "1.0"
+[dependencies.single]
+modId = "missinglib"
+type = "required"
+""")
+    issues = issues_for(tmp_path, game="1.21.1", loader="neoforge", loader_version="21.1.268", label="NeoForge")
+    assert any("missinglib" in i.message.lower() for i in issues)
+
+
+def test_one_broken_jar_does_not_stop_the_check(tmp_path, monkeypatch):
+    write(tmp_path, "sodium.jar", fabric_jar("sodium", "0.9.3", breaks={"iris": "<=1.12.0"}))
+    write(tmp_path, "iris.jar", fabric_jar("iris", "1.11.7"))
+    real = compat.read_mods
+    monkeypatch.setattr(compat, "read_mods",
+                        lambda f, loader: (_ for _ in ()).throw(ValueError("odd")) if f.name == "iris.jar"
+                        else real(f, loader))
+    assert issues_for(tmp_path) == []  # iris couldn't be read: skipped, and no crash

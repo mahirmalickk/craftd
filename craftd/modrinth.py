@@ -154,12 +154,15 @@ class ModrinthClient:
 
     # ---- downloads ----------------------------------------------------------
     def download(self, url: str, dest: Path, expected_sha1: str | None = None,
-                 progress: Callable[[int, int], None] | None = None) -> Path:
+                 progress: Callable[[int, int], None] | None = None, headers: dict | None = None,
+                 header_hosts: tuple[str, ...] = ()) -> Path:
+        """headers (1.7.0: CurseForge's key) are sent only to hosts ending in one of header_hosts, also after a
+        redirect, so a key never goes to another site."""
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(dest.suffix + ".part")
         sha1 = hashlib.sha1()
         try:
-            with self.session.get(url, stream=True, timeout=self.timeout) as resp:
+            with self._get_following(url, headers, header_hosts) as resp:
                 resp.raise_for_status()
                 total = int(resp.headers.get("Content-Length", 0))
                 done = 0
@@ -178,6 +181,24 @@ class ModrinthClient:
             raise ModrinthError(f"Checksum mismatch for {dest.name}; the download was discarded")
         tmp.replace(dest)
         return dest
+
+
+    def _get_following(self, url: str, headers: dict | None, header_hosts: tuple[str, ...]):
+        if not headers:
+            return self.session.get(url, stream=True, timeout=self.timeout)
+        from urllib.parse import urljoin, urlsplit
+        for _ in range(6):
+            host = (urlsplit(url).hostname or "").lower()
+            trusted = urlsplit(url).scheme == "https" and any(host == h or host.endswith("." + h)
+                                                              for h in header_hosts)
+            resp = self.session.get(url, stream=True, timeout=self.timeout, allow_redirects=False,
+                                    headers=headers if trusted else None)
+            if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("Location"):
+                url = urljoin(url, resp.headers["Location"])
+                resp.close()
+                continue
+            return resp
+        raise requests.TooManyRedirects(f"Too many redirects downloading {url}")
 
 
 def primary_file(version: dict) -> dict:

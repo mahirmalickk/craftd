@@ -11,6 +11,7 @@ Worlds from before 1.9 have no version there; those are old enough that any newe
 from __future__ import annotations
 
 import gzip
+import os
 import shutil
 import struct
 from dataclasses import dataclass
@@ -44,7 +45,7 @@ class World:
     name: str  # the name shown in Minecraft (LevelName), else the folder name
     version: str | None  # Minecraft version it was last played in, e.g. "1.21.1"
     data_version: int | None
-    size: int
+    size: int | None  # None: not measured (a big world has thousands of files)
     last_played: float | None = None  # a timestamp (level.dat keeps milliseconds)
     mode: str = ""  # Survival, Creative, Adventure, Spectator, or Hardcore
     cheats: bool = False
@@ -61,12 +62,19 @@ class World:
         return icon if icon.is_file() else None
 
 
-def _folder_size(path: Path) -> int:
-    total = 0
-    for f in path.rglob("*"):
+def folder_size(path: Path) -> int:
+    total, folders = 0, [str(path)]
+    while folders:
         try:
-            if f.is_file():
-                total += f.stat().st_size
+            with os.scandir(folders.pop()) as entries:  # on Windows the sizes come with the listing itself
+                for e in entries:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            folders.append(e.path)
+                        elif e.is_file():
+                            total += e.stat().st_size
+                    except OSError:
+                        pass
         except OSError:
             pass
     return total
@@ -76,7 +84,7 @@ def read_world(path: Path, size: bool = True) -> World | None:
     level = path / "level.dat"
     if not level.is_file():
         return None
-    world = World(path, path.name, None, None, _folder_size(path) if size else 0)
+    world = World(path, path.name, None, None, folder_size(path) if size else None)
     try:
         data = read_nbt(level).get("Data", {})
         world.name = str(data.get("LevelName") or path.name)
@@ -97,11 +105,12 @@ def read_world(path: Path, size: bool = True) -> World | None:
     return world
 
 
-def scan(inst) -> list[World]:
+def scan(inst, sizes: bool = True) -> list[World]:
+    """sizes=False: quick enough for the window's own thread. Measure them in the background with folder_size()."""
     saves = inst.game_dir / "saves"
     if not saves.is_dir():
         return []
-    worlds = [w for d in sorted(saves.iterdir()) if d.is_dir() and (w := read_world(d))]
+    worlds = [w for d in sorted(saves.iterdir()) if d.is_dir() and (w := read_world(d, sizes))]
     return sorted(worlds, key=lambda w: w.name.lower())
 
 

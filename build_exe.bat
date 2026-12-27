@@ -16,6 +16,10 @@ if errorlevel 1 (
   goto :fail
 )
 
+REM 1.7.0: put the CurseForge key (curseforge.key, never committed) into this build only
+"%PY%" "%ROOT%tools\bake_key.py"
+if errorlevel 1 goto :fail
+
 echo Building dist\Craftd\Craftd.exe ...
 REM Fonts and assets keep their paths under craftd\ because the code finds them via Path(__file__)
 REM (FONTS_DIR / LOGO_FILE in craftd\gui\theme.py, ICON_FILE in craftd\gui\main_window.py).
@@ -28,7 +32,9 @@ REM (FONTS_DIR / LOGO_FILE in craftd\gui\theme.py, ICON_FILE in craftd\gui\main_
   --add-data "%ROOT%craftd\assets;craftd\assets" ^
   --distpath "%ROOT%dist" --workpath "%ROOT%build" --specpath "%ROOT%build" ^
   "%ROOT%tools\craftd_exe_entry.py"
-if errorlevel 1 (
+set "BUILD_ERR=%errorlevel%"
+"%PY%" "%ROOT%tools\bake_key.py" --clean
+if not "%BUILD_ERR%"=="0" (
   echo PyInstaller failed.
   goto :fail
 )
@@ -51,6 +57,7 @@ endlocal
 exit /b 0
 
 :fail
+if exist "%ROOT%craftd\_baked.py" del "%ROOT%craftd\_baked.py"
 endlocal
 if not defined CRAFTD_NO_PAUSE pause
 exit /b 1

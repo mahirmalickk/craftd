@@ -20,14 +20,21 @@ from .versions import VersionOrder
 
 
 class Craftd:
-    def __init__(self, home: Path | None = None, client=None, auth=None, games=None):
+    def __init__(self, home: Path | None = None, client=None, auth=None, games=None, curseforge="auto"):
         self.home = home or data_dir()
-        self.client = client or ModrinthClient()
+        from .curseforge import CurseForgeClient, load_key
+        from .sources import Sources
+        if curseforge == "auto":  # Craftd's CurseForge key, if this copy has one (curseforge.py)
+            key = load_key()
+            curseforge = CurseForgeClient(key) if key else None
+        self.modrinth = client or ModrinthClient()
+        self.curseforge = curseforge
+        self.client = Sources(self.modrinth, curseforge)  # Modrinth, and CurseForge for "cf:" ids (1.7.0)
         self.manager = InstanceManager(self.home)
         self.cache = HashCache(self.home / "cache" / "modrinth.json")
         self.scanner = ModScanner(self.client, self.cache)
         self.installer = Installer(self.client, self.scanner, self.cache)
-        self.packs = PackInstaller(self.client)  # resource packs and shaders
+        self.packs = PackInstaller(self.client, self.cache)  # resource packs and shaders
         self.order = VersionOrder()
         self.carry = CarryOver(self.manager, self.scanner, self.installer, self.order)
         self.game_versions: list[dict] = []
@@ -159,6 +166,7 @@ class Craftd:
                 path.unlink(missing_ok=True)
         self.cache.hashes.clear()
         self.cache.projects.clear()
+        self.client.forget_searches()
 
     @property
     def _versions_file(self) -> Path:

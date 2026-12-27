@@ -21,8 +21,8 @@ def dropped_paths(event) -> list[Path]:
     return [Path(u.toLocalFile()) for u in data.urls() if u.isLocalFile() and u.toLocalFile()]
 
 
-def hint(items: list[Dropped], inst) -> tuple[str, bool]:
-    """(what dropping will do, whether it can)."""
+def hint(items: list[Dropped], inst, curseforge: bool = True) -> tuple[str, bool]:
+    """(what dropping will do, whether it can). curseforge: this copy of Craftd can reach CurseForge."""
     kinds = {d.kind for d in items}
     if not items or kinds == {"unknown"}:
         return "Craftd doesn't know what to do with this file", False
@@ -33,7 +33,9 @@ def hint(items: list[Dropped], inst) -> tuple[str, bool]:
         if d.kind == "instance":
             return "Drop to bring in this instance", True
         if d.kind == "curseforge":
-            return "CurseForge modpacks come with CurseForge support in Craftd 1.7.0", False
+            if not curseforge:
+                return "This copy of Craftd has no CurseForge key, so it can't install CurseForge modpacks", False
+            return "Drop to install this CurseForge modpack as a new instance", True
         if d.kind == "datapack":
             return "Data packs go inside a world: put it in the world's datapacks folder", False
     if kinds & NEEDS_INSTANCE and inst is None:
@@ -62,8 +64,8 @@ class DropOverlay(QLabel):
     def show_hint(self, text: str, ok: bool) -> None:
         accent = theme.color("accent") if ok else theme.color("danger")
         bg = theme.color("surface")
-        self.setStyleSheet(f"QLabel {{ background: {bg}; color: {accent}; border: 3px dashed {accent}; "
-                           f"border-radius: 14px; font-size: 22px; padding: 40px; }}")
+        self.setStyleSheet(f"QLabel {{ background: {bg}; color: {accent}; border: 4px dashed {accent}; "
+                           f"font-size: 22px; padding: 40px; }}")
         self.setText(text)
         self.setGeometry(self.parentWidget().rect().adjusted(24, 24, -24, -24))
         self.raise_()

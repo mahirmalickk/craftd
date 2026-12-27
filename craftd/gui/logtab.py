@@ -9,14 +9,14 @@ from typing import Callable
 from PySide6.QtCore import QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QGuiApplication, QKeySequence, QShortcut, QSyntaxHighlighter,
                            QTextCharFormat, QTextCursor, QPainter, QTextOption)
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QLabel, QPlainTextEdit,
                                QPushButton, QStackedWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from .. import gamelog
 from ..core import Craftd
 from ..instances import Instance
 from . import theme
-from .widgets import flow_row
+from .widgets import SearchBox, flow_row
 
 LEVEL_STATE = {"": 0, "info": 1, "warn": 2, "error": 3, "debug": 4}
 STATE_LEVEL = {v: k for k, v in LEVEL_STATE.items()}
@@ -103,9 +103,8 @@ class GameLogView(QWidget):
         self.problems.setToolTip("Show only warnings and errors (and the stack traces under them)")
         self.problems.toggled.connect(self._render)
 
-        self.search = QLineEdit()
+        self.search = SearchBox()
         self.search.setPlaceholderText("Search the log…")
-        self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._find_all)
         self.search.returnPressed.connect(self.next_match)
         QShortcut(QKeySequence("Shift+Return"), self.search, self.previous_match,
@@ -117,10 +116,11 @@ class GameLogView(QWidget):
         self.next_btn = QPushButton("Next")
         self.next_btn.clicked.connect(self.next_match)
         find = QHBoxLayout()
-        find.addWidget(self.search, 1)
+        find.addWidget(self.search, 1000)
         find.addWidget(self.count)
         find.addWidget(self.prev_btn)
         find.addWidget(self.next_btn)
+        find.addStretch(1)
 
         self.text = LogText()
         self.text.setReadOnly(True)

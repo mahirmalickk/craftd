@@ -139,10 +139,7 @@ def test_switching_layouts_keeps_everything_working(app, three):
 def test_open_settings_switches_the_layout(app, three, monkeypatch):
     win = window(app)
 
-    class FakeSettings:
-        def __init__(self, app_, themer, parent=None, page="General"):
-            pass
-
+    class FakeSettings(mw.SettingsDialog):
         def exec(self):
             app.settings.layout = "rail"
             app.settings.tile_size = "small"

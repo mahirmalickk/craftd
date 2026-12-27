@@ -75,7 +75,7 @@ class SkinsPanel(QWidget):
         left.addStretch(1)
         left_box = QWidget()
         left_box.setLayout(left)
-        left_box.setFixedWidth(250)
+        left_box.setFixedWidth(max(250, self.keep_btn.sizeHint().width() + 24))  # Large text needs more
 
         # ---- the library -------------------------------------------------------------------------------
         self.list = QListWidget()

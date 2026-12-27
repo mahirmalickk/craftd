@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QAbstractItemView, QListView, QListWidget, QStyle, QStyledItemDelegate
 
-from . import theme
+from . import frames, theme
+from .blocks import INK
 
 ICONS_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
 from .widgets import BADGE_ROLE
@@ -106,9 +107,30 @@ def _scaled(img: QImage, size: int) -> QPixmap:
     return out
 
 
+_PIXMAPS: dict[tuple, QPixmap] = {}  # 1.7.0: icons are made once per picture and size, not on every refresh
+
+
+def _remembered(key: tuple, make) -> QPixmap | None:
+    if key in _PIXMAPS:
+        return _PIXMAPS[key]
+    pix = make()
+    if len(_PIXMAPS) > 600:  # plenty for every icon at a couple of sizes; drop the lot rather than grow forever
+        _PIXMAPS.clear()
+    _PIXMAPS[key] = pix
+    return pix
+
+
 def _default(name: str, rows: tuple[str, ...], size: int) -> QPixmap:
-    img = QImage(str(ICONS_DIR / f"{name}.png"))
-    return _scaled(img if not img.isNull() else _pixel_art(rows), size)
+    png = ICONS_DIR / f"{name}.png"
+    try:
+        stamp = png.stat().st_mtime_ns
+    except OSError:
+        stamp = None  # no PNG: the drawn one
+
+    def make():
+        img = QImage(str(png))
+        return _scaled(img if not img.isNull() else _pixel_art(rows), size)
+    return _remembered(("default", str(png), stamp, size), make)
 
 
 def default_instance_icon(size: int) -> QPixmap:
@@ -134,8 +156,15 @@ def icon_from_pixmap(pm: QPixmap | None, size: int) -> QPixmap | None:
 def icon_from_file(path: Path | None, size: int) -> QPixmap | None:
     if not path:
         return None
-    img = QImage(str(path))
-    return None if img.isNull() else _scaled(img, size)
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return None
+
+    def make():
+        img = QImage(str(path))
+        return None if img.isNull() else _scaled(img, size)
+    return _remembered(("file", str(path), st.st_size, st.st_mtime_ns, size), make)
 
 
 class TileDelegate(QStyledItemDelegate):
@@ -173,9 +202,10 @@ class TileDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
         if selected or hover:
-            painter.setPen(QColor(theme.color("accent")) if selected else Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(theme.color("selected" if selected else "hover")))
-            painter.drawRoundedRect(QRectF(r), 8, 8)
+            if selected:
+                frames.draw_frame(painter, r, "chosen", theme.color("selected"))
+            else:
+                painter.fillRect(r, QColor(theme.color("hover")))
 
         pm: QPixmap = index.data(ICON_ROLE)
         icon_size = pm.width() if pm is not None and not pm.isNull() else 0
@@ -192,9 +222,7 @@ class TileDelegate(QStyledItemDelegate):
             label = str(count)
             d = max(fm.height(), fm.horizontalAdvance(label) + 8)
             dot = QRect(r.left() + (r.width() + icon_size) // 2 - d // 2, top - 3, d, d)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(theme.color("accent")))
-            painter.drawEllipse(dot)
+            painter.fillRect(dot, QColor(theme.color("accent")))
             painter.setFont(font)
             painter.setPen(QColor(theme.color("on_accent")))
             painter.drawText(dot, Qt.AlignmentFlag.AlignCenter, label)
@@ -233,9 +261,8 @@ class CardDelegate(QStyledItemDelegate):
         r = self.card_rect(option.rect)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        painter.setPen(QColor(theme.color("accent" if selected else "border")))
-        painter.setBrush(QColor(theme.color("selected" if selected else "hover" if hover else "surface")))
-        painter.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
+        frames.draw_frame(painter, r, "chosen" if selected else "raised",
+                          theme.color("selected" if selected else "hover" if hover else "surface"))
 
         pm: QPixmap = index.data(ICON_ROLE)
         icon = pm.width() if pm is not None and not pm.isNull() else 0
@@ -274,10 +301,10 @@ class CardDelegate(QStyledItemDelegate):
 
         if play:
             b = self.play_rect(option.rect)
+            block = "green" if play != "off" else "stone-off" if theme.is_dark() else "quartz-off"
+            frames.draw_block(painter, b, block)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(theme.color("accent") if play != "off" else theme.color("raised")))
-            painter.drawRoundedRect(QRectF(b), 8, 8)
-            painter.setBrush(QColor(theme.color("on_accent") if play != "off" else theme.color("faint")))
+            painter.setBrush(QColor(INK[block][1]))
             s = b.height() // 3
             c = b.center()
             if play == "stop":

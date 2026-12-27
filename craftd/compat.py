@@ -204,17 +204,32 @@ def _quilt(data: dict, file: str, nested: bool) -> list[ModMeta]:
     return [meta]
 
 
+def _toml_deps(deps_table, mid: str, only_mod: bool) -> list[dict]:
+    """A mod's dependency entries. Usually [[dependencies.<modId>]] (a table per mod), but some jars write a plain
+    [[dependencies]] list (then it belongs to the jar's only mod) or a single [dependencies.<modId>] table."""
+    if isinstance(deps_table, dict):
+        entries = deps_table.get(mid)
+    elif isinstance(deps_table, list) and only_mod:
+        entries = deps_table
+    else:
+        entries = None
+    if isinstance(entries, dict):
+        entries = [entries]
+    return [d for d in entries or [] if isinstance(d, dict)]
+
+
 def _toml(data: dict, file: str, nested: bool, platform: str, jar_version: str | None) -> list[ModMeta]:
     out = []
     deps_table = data.get("dependencies") or {}
-    for m in data.get("mods") or []:
+    mods = [m for m in data.get("mods") or [] if isinstance(m, dict)]
+    for m in mods:
         mid = str(m.get("modId", ""))
         version = str(m.get("version", "0"))
         if "${" in version:
             version = jar_version or "0"
         meta = ModMeta(mod_id=mid, name=str(m.get("displayName") or mid), version=version, file=file,
                        platform=platform, nested=nested)
-        for d in deps_table.get(mid) or []:
+        for d in _toml_deps(deps_table, mid, len(mods) == 1):
             if str(d.get("side", "BOTH")).upper() == "SERVER":
                 continue
             dtype = str(d.get("type", "")).lower()
@@ -403,7 +418,11 @@ def check_files(files: list[Path], game_version: str, loader: str, loader_versio
                 loader_label: str, known_loaded: dict[str, str] | None = None) -> list[Issue]:
     metas: list[ModMeta] = []
     for f in files:
-        metas += read_mods(f, loader)
+        try:
+            metas += read_mods(f, loader)
+        except Exception:  # one jar with odd metadata must never stop the check for the other 400
+            import logging
+            logging.getLogger("craftd").warning("Couldn't read the mod info in %s", f.name, exc_info=True)
     return check(metas, game_version, loader, loader_version, loader_label, known_loaded)
 
 

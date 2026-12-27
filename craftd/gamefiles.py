@@ -218,6 +218,11 @@ class GameFiles:
         self.reuse_roots = other_launcher_roots() if reuse_roots is None else reuse_roots
         self.workers = workers
         self._manifest: dict | None = None
+        # 1.7.0: files already checked against Mojang's SHA-1, by path, size and modified time, so a launch doesn't
+        # read and hash the whole client jar and every library again (only files that changed are hashed)
+        self._checked: dict[str, list] | None = None
+        self._checked_changed = False
+        self._checked_lock = threading.Lock()
 
     def configure_network(self, proxy: str = "system", host: str = "", port: int = 8080, timeout: float = 20) -> None:
         self.timeout = max(timeout, 30)
@@ -281,7 +286,7 @@ class GameFiles:
         """The version JSON: which jar, libraries, assets and Java a version needs."""
         path = self.versions_dir / version / f"{version}.json"
         entry = next((v for v in self.manifest().get("versions", []) if v.get("id") == version), None)
-        if path.is_file() and (not entry or not entry.get("sha1") or _sha1(path) == entry["sha1"]):
+        if path.is_file() and (not entry or not entry.get("sha1") or self.sha1_of(path) == entry["sha1"]):
             return json.loads(path.read_text(encoding="utf-8"))
         if not entry:
             raise GameFilesError(f"Mojang doesn't list a Minecraft version called {version}")
@@ -349,11 +354,63 @@ class GameFiles:
         return p
 
     def _asset_index(self, path: Path, info: dict) -> dict:
-        if not (path.is_file() and (not info.get("sha1") or _sha1(path) == info["sha1"])):
+        if not (path.is_file() and (not info.get("sha1") or self.sha1_of(path) == info["sha1"])):
             self._fetch(FileJob(path, info["url"], info.get("sha1"), info.get("size", 0), "index"))
         return json.loads(path.read_text(encoding="utf-8"))
 
     # ---- getting the files -------------------------------------------------------------------------
+    # ---- remembering checked files ------------------------------------------------------------------
+    @property
+    def _checked_file(self) -> Path:
+        return self.root / "checked-files.json"
+
+    def _checked_map(self) -> dict[str, list]:
+        with self._checked_lock:
+            if self._checked is None:
+                try:
+                    self._checked = json.loads(self._checked_file.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    self._checked = {}
+            return self._checked
+
+    def _remember(self, path: Path, sha1: str) -> None:
+        try:
+            st = path.stat()
+        except OSError:
+            return
+        if time.time_ns() - st.st_mtime_ns < 2_000_000_000:
+            return  # just written: hashed once more next time, when its time can be trusted
+        checked = self._checked_map()
+        with self._checked_lock:
+            checked[str(path)] = [st.st_size, st.st_mtime_ns, sha1]
+            self._checked_changed = True
+
+    def sha1_of(self, path: Path) -> str:
+        """The file's SHA-1, hashed only if it changed since Craftd last hashed it."""
+        st = path.stat()
+        entry = self._checked_map().get(str(path))
+        if entry and entry[0] == st.st_size and entry[1] == st.st_mtime_ns:
+            return entry[2]
+        sha1 = _sha1(path)
+        self._remember(path, sha1)
+        return sha1
+
+    def save_checked(self) -> None:
+        with self._checked_lock:
+            if not self._checked_changed or self._checked is None:
+                return
+            # forget files that are gone, so the list doesn't grow forever
+            self._checked = {k: v for k, v in self._checked.items() if Path(k).exists()}
+            text = json.dumps(self._checked)
+            self._checked_changed = False
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            tmp = self._checked_file.with_name(self._checked_file.name + ".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            tmp.replace(self._checked_file)
+        except OSError:
+            pass  # only a speed-up: next time the files are hashed again
+
     def _have(self, job: FileJob) -> bool:
         if not job.path.is_file():
             return False
@@ -361,7 +418,7 @@ class GameFiles:
             return False
         if job.kind == "asset":  # assets are named by their hash and never change: the size check is enough
             return True
-        return not job.sha1 or _sha1(job.path) == job.sha1
+        return not job.sha1 or self.sha1_of(job.path) == job.sha1
 
     def _reuse(self, job: FileJob) -> bool:
         """Copy the file from Prism's or the official launcher's folder, if it's there and matches."""
@@ -379,6 +436,8 @@ class GameFiles:
                 tmp = job.path.with_name(job.path.name + ".craftd-tmp")
                 shutil.copyfile(src, tmp)
                 tmp.replace(job.path)
+                if job.sha1:
+                    self._remember(job.path, job.sha1)
                 return True
         return False
 
@@ -406,6 +465,8 @@ class GameFiles:
                 if job.sha1 and h.hexdigest() != job.sha1:
                     raise GameFilesError(f"{job.path.name} didn't match {who}'s checksum")
                 tmp.replace(job.path)
+                if job.kind != "asset":
+                    self._remember(job.path, h.hexdigest())
                 return got
             except DownloadCancelled:
                 tmp.unlink(missing_ok=True)
@@ -505,6 +566,7 @@ class GameFiles:
                     raise
             report.downloaded = len(missing)
         report_step(total_units, force=True)
+        self.save_checked()
         log.info("Game files for %s: %d downloaded, %d reused, %d already here", version, report.downloaded,
                  report.reused, report.already_here)
         return report

@@ -210,7 +210,7 @@ class Swatch(QToolButton):
         self.color = QColor(color)
         border = theme.color("border")
         self.setStyleSheet(f"QToolButton {{ background: {self.color.name(QColor.NameFormat.HexArgb)}; "
-                           f"border: 1px solid {border}; border-radius: 4px; }}")
+                           f"border: 2px solid {border}; }}")
         self.setToolTip(self.color.name())
 
 
@@ -318,7 +318,7 @@ class SkinEditor(QDialog):
         self.color_btn.setToolTip("Choose a color")
         self.color_btn.clicked.connect(self.choose_color)
         self.hex = QLineEdit(self.color.name())
-        self.hex.setMaximumWidth(110)
+        self.hex.setMaximumWidth(max(110, self.hex.fontMetrics().horizontalAdvance("#ffffffff") + 32))
         self.hex.editingFinished.connect(self._hex_entered)
         tools.addWidget(self.color_btn)
         tools.addWidget(self.hex)
@@ -514,7 +514,6 @@ class SkinEditor(QDialog):
         dlg = QColorDialog(self.color, self)
         dlg.setWindowTitle("Color")
         dlg.setOption(QColorDialog.ColorDialogOption.ShowAlphaChannel)
-        dlg.setStyleSheet(theme.green_spin_buttons())  # the number boxes' arrows, easy to see in both themes
         return dlg
 
     def choose_color(self) -> None:

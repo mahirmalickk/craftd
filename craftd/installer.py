@@ -19,6 +19,20 @@ def _noop(_: str) -> None:
     pass
 
 
+class NeedsManualDownload(ModrinthError):
+    """This CurseForge file must be downloaded by the user from its page (the author's choice)."""
+
+    def __init__(self, item):
+        super().__init__(f"{item.title}: its author only allows downloads from the CurseForge website.")
+        self.item = item
+
+
+def manual_file(version: dict, f: dict, title: str, folder):
+    from .manual import ManualFile
+    return ManualFile(title=title, filename=f["filename"], page_url=version.get("page_url") or "",
+                      sha1=(f.get("hashes") or {}).get("sha1"), folder=folder)
+
+
 @dataclass
 class InstallReport:
     installed: list[str] = field(default_factory=list)
@@ -29,6 +43,7 @@ class InstallReport:
     copied: list[str] = field(default_factory=list)
     swapped: list[str] = field(default_factory=list)  # picked another build because the first didn't fit
     warnings: list[str] = field(default_factory=list)
+    manual: list = field(default_factory=list)  # ManualFile: CurseForge files the author won't let apps download
 
     def summary(self) -> str:
         parts = []
@@ -48,6 +63,9 @@ class InstallReport:
             parts.append("Missing dependencies: " + ", ".join(self.missing_deps))
         if self.failed:
             parts.append("Failed: " + "; ".join(self.failed))
+        if self.manual:
+            parts.append(f"Download yourself from CurseForge ({len(self.manual)}): "
+                         + ", ".join(m.title for m in self.manual))
         return "\n".join(parts) or "Nothing to do."
 
 
@@ -97,6 +115,20 @@ class Installer:
         """Does a Modrinth version run on this instance's Minecraft version and loader?"""
         return inst.game_version in (version.get("game_versions") or []) and bool(
             set(version.get("loaders") or []) & set(compatible_loaders(inst.loader)))
+
+    def latest_for(self, inst: Instance, mods: list[tuple[str, str | None]]) -> dict[str, dict]:
+        """{sha1: newest build for this instance} for (sha1, project id) pairs: Modrinth finds them by hash in
+        one request, CurseForge mods (ids "cf:…") are asked one by one."""
+        loaders, games = compatible_loaders(inst.loader), [inst.game_version]
+        mr = [h for h, pid in mods if not (pid or "").startswith("cf:")]
+        out = self.client.latest_versions_for(mr, loaders, games) if mr else {}
+        cf = [(sha1, pid) for sha1, pid in mods if (pid or "").startswith("cf:")]
+        if cf:
+            found = self.client.latest_builds_cf(sorted({pid for _s, pid in cf}), loaders, games)
+            for sha1, pid in cf:
+                if found.get(pid):
+                    out[sha1] = found[pid][0]
+        return out
 
     def newest_release(self, inst: Instance, project_id: str) -> dict | None:
         versions = self.client.project_versions(project_id, compatible_loaders(inst.loader), [inst.game_version])
@@ -155,6 +187,10 @@ class Installer:
             seen.add(pid)
             try:
                 f = primary_file(v)
+                if not f.get("url"):  # a CurseForge author who doesn't allow downloads by other apps
+                    report.manual.append(manual_file(v, f, title, inst.mods_dir))
+                    self._queue_dependencies(inst, v, title, seen, queue, report, progress)
+                    continue
                 progress(f"Downloading {title} {v.get('version_number', '')}…")
                 dest = inst.mods_dir / f["filename"]
                 self.client.download(f["url"], dest, f.get("hashes", {}).get("sha1"))
@@ -177,40 +213,45 @@ class Installer:
                 report.failed.append(f"{title}: {exc}")
                 continue
 
-            for dep in v.get("dependencies") or []:
-                if dep.get("dependency_type") != "required":
-                    continue
-                dep_pid = dep.get("project_id")
-                if not self.auto_dependencies:  # Settings → Mods: just report what's missing
-                    if dep_pid and dep_pid not in seen:
-                        seen.add(dep_pid)
-                        report.missing_deps.append(f"{self.title(dep_pid)} (needed by {title})")
-                    continue
-                try:
-                    dv = None
-                    if dep.get("version_id"):  # the mod asks for one exact version: use it if it fits
-                        if dep_pid in seen:
-                            continue
-                        pinned = self.client.version(dep["version_id"])
-                        if pinned and self.fits(inst, pinned):
-                            dv = pinned
-                            dep_pid = dep_pid or pinned["project_id"]
-                        elif pinned and not dep_pid:
-                            dep_pid = pinned["project_id"]
-                    if not dep_pid or dep_pid in seen:
-                        continue
-                    if dv is None:
-                        progress(f"Resolving dependency {self.title(dep_pid)}…")
-                        dv = self.resolve_project(inst, dep_pid)
-                except ModrinthError as exc:
-                    report.failed.append(f"dependency of {title}: {exc}")
-                    continue
-                if dv:
-                    queue.append(dv)
-                else:
-                    report.missing_deps.append(f"{self.title(dep_pid)} (needed by {title})")
+            self._queue_dependencies(inst, v, title, seen, queue, report, progress)
         self.cache.save()
         return report
+
+    def _queue_dependencies(self, inst: Instance, v: dict, title: str, seen: set, queue: list,
+                            report: InstallReport, progress: Progress) -> None:
+        """Required dependencies of a version: queued to install (or listed as missing)."""
+        for dep in v.get("dependencies") or []:
+            if dep.get("dependency_type") != "required":
+                continue
+            dep_pid = dep.get("project_id")
+            if not self.auto_dependencies:  # Settings → Mods: just report what's missing
+                if dep_pid and dep_pid not in seen:
+                    seen.add(dep_pid)
+                    report.missing_deps.append(f"{self.title(dep_pid)} (needed by {title})")
+                continue
+            try:
+                dv = None
+                if dep.get("version_id"):  # the mod asks for one exact version: use it if it fits
+                    if dep_pid in seen:
+                        continue
+                    pinned = self.client.version(dep["version_id"])
+                    if pinned and self.fits(inst, pinned):
+                        dv = pinned
+                        dep_pid = dep_pid or pinned["project_id"]
+                    elif pinned and not dep_pid:
+                        dep_pid = pinned["project_id"]
+                if not dep_pid or dep_pid in seen:
+                    continue
+                if dv is None:
+                    progress(f"Resolving dependency {self.title(dep_pid)}…")
+                    dv = self.resolve_project(inst, dep_pid)
+            except ModrinthError as exc:
+                report.failed.append(f"dependency of {title}: {exc}")
+                continue
+            if dv:
+                queue.append(dv)
+            else:
+                report.missing_deps.append(f"{self.title(dep_pid)} (needed by {title})")
 
     # ---- fitting the loader version ---------------------------------------------------------
     @staticmethod
@@ -227,6 +268,8 @@ class Installer:
         try:
             for cand in versions[:limit]:
                 f = primary_file(cand)
+                if not f.get("url"):
+                    continue
                 progress(f"Checking {cand.get('version_number')}…")
                 tmp = scratch / f["filename"]
                 try:
@@ -251,15 +294,15 @@ class Installer:
 
     # ---- managing installed mods ------------------------------------------------
     def check_updates(self, inst: Instance, mods: list[LocalMod]) -> dict[str, dict]:
-        """{sha1: newer version} for Modrinth mods with an update for this instance."""
+        """{sha1: newer version} for Modrinth and CurseForge mods with an update for this instance."""
+        out = self._check_cf_updates(inst, [m for m in mods if m.on_curseforge])
         tracked = [m for m in mods if m.on_modrinth]
         if not tracked:
-            return {}
+            return out
         hashes = [m.sha1 for m in tracked]
         latest = self.client.latest_versions_for(hashes, compatible_loaders(inst.loader), [inst.game_version])
         current = self.client.versions_from_hashes(hashes)
         pins = self.pins([(self.title(v["project_id"]), v) for v in current.values()])
-        out: dict[str, dict] = {}
         for m in tracked:
             new, cur = latest.get(m.sha1), current.get(m.sha1)
             if not new or new["id"] == m.version_id:
@@ -278,8 +321,40 @@ class Installer:
             out[m.sha1] = new
         return out
 
+    def _check_cf_updates(self, inst: Instance, tracked: list[LocalMod]) -> dict[str, dict]:
+        """CurseForge has no "latest for these hashes": its mods' latest-file lists answer for all of them at once."""
+        out: dict[str, dict] = {}
+        if not tracked or not getattr(self.client, "has_curseforge", False):
+            return out
+        try:
+            found = self.client.latest_builds_cf(sorted({m.project_id for m in tracked}),
+                                                 compatible_loaders(inst.loader), [inst.game_version],
+                                                 also=[m.version_id for m in tracked if m.version_id])
+        except ModrinthError:
+            return out
+        installed = {v["id"]: v for v in found.get("installed", [])}
+        for m in tracked:
+            builds = found.get(m.project_id) or []
+            if not builds or builds[0]["id"] == m.version_id:
+                continue
+            cur = installed.get(m.version_id) or next((b for b in builds if b["id"] == m.version_id), None)
+            on_beta = cur is not None and cur.get("version_type", "release") != "release"
+            new = builds[0]
+            if self.stable_first and not on_beta and new.get("version_type", "release") != "release":
+                new = next((b for b in builds if b.get("version_type", "release") == "release"), None)
+            if not new or new["id"] == m.version_id:
+                continue
+            if cur and new.get("date_published", "") <= cur.get("date_published", ""):
+                continue
+            out[m.sha1] = new
+        return out
+
     def update(self, inst: Instance, mod: LocalMod, version: dict) -> str:
         f = primary_file(version)
+        if not f.get("url"):  # the author doesn't let apps download it: the user does, from CurseForge
+            item = manual_file(version, f, mod.title, inst.mods_dir)
+            item.replaces, item.disabled = mod.path, not mod.enabled
+            raise NeedsManualDownload(item)
         name = f["filename"] + ("" if mod.enabled else ".disabled")
         dest = inst.mods_dir / name
         self.client.download(f["url"], dest, f.get("hashes", {}).get("sha1"))

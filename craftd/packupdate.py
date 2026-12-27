@@ -31,7 +31,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable
 
 from .instances import Instance
-from .mrpack import PackFile, PackIndex, PackError, override_entries, override_hashes, read_index
+from .mrpack import PackFile, PackIndex, PackError, open_index, override_entries, override_hashes, read_index
 
 RECORD = "craftd-modpack.json"
 BACKUP = "craftd-update-backup"
@@ -50,6 +50,7 @@ class PackRecord:
     overrides: dict[str, str] = field(default_factory=dict)
     installed: float = field(default_factory=time.time)
     adopted: bool = False  # rebuilt from the download cache for a pack installed before 1.6.4
+    logo: bool = False  # the pack's logo was set as the instance's icon, or it has none (1.7.1: don't look again)
 
     @property
     def updatable(self) -> bool:
@@ -75,7 +76,7 @@ def load_record(inst: Instance) -> PackRecord | None:
     return PackRecord(name=data["name"], version=str(data.get("version") or ""),
                       project_id=str(data.get("project_id") or ""), version_id=str(data.get("version_id") or ""),
                       files=files, overrides=over, installed=float(data.get("installed") or 0),
-                      adopted=bool(data.get("adopted")))
+                      adopted=bool(data.get("adopted")), logo=bool(data.get("logo")))
 
 
 def save_record(inst: Instance, rec: PackRecord) -> None:
@@ -97,12 +98,72 @@ def sha1_of(path: Path) -> str | None:
 
 
 def identify(client, pack: Path) -> dict:
-    """The Modrinth version an .mrpack file is (by its hash), or {} if it isn't on Modrinth or Craftd is offline."""
+    """The Modrinth version an .mrpack file is (by its hash), or the CurseForge file a CurseForge modpack zip is (by
+    its fingerprint); {} if neither site knows it or Craftd is offline."""
     try:
         sha1 = sha1_of(pack)
+        from .mrpack import is_mrpack
+        if not is_mrpack(pack) and getattr(client, "has_curseforge", False):
+            return identify_cf_pack(client, pack, sha1)
         return (client.versions_from_hashes([sha1]) or {}).get(sha1) or {}
     except Exception:
         return {}
+
+
+def identify_cf_pack(client, pack: Path, sha1: str, names: tuple[str, ...] = ()) -> dict:
+    """The CurseForge file a modpack zip is ({}: CurseForge doesn't have it). By fingerprint first; if CurseForge
+    doesn't know that, by the pack's name with its SHA-1 as the proof. Raises when CurseForge can't be asked."""
+    from .cfpack import read_manifest
+    found = (client.identify_cf({sha1: pack}) or {}).get(sha1)
+    if found:
+        return found
+    manifest = read_manifest(pack)
+    return client.find_modpack_file_cf((str(manifest.get("name") or ""), *names), sha1,
+                                       manifest["minecraft"]["version"]) or {}
+
+
+# ---- logos for CurseForge modpacks installed before 1.7.1 ------------------------------------------------------
+def needs_logo(inst: Instance) -> bool:
+    """A CurseForge modpack (or one that could be) whose logo hasn't been looked up yet."""
+    rec = load_record(inst)
+    return rec is not None and not rec.logo and (rec.project_id.startswith("cf:") or not rec.project_id)
+
+
+def find_missing_logo(inst: Instance, client, pack_cache: Path, logo_cache: Path) -> Path | None:
+    """The logo of a CurseForge modpack Craftd installed without one. When its record doesn't say which project it
+    is, the zip in Craftd's download cache does, and the record is completed (so Update Modpack works too).
+    Raises when CurseForge can't be reached: it's tried again next time Craftd starts."""
+    from .cfpack import read_manifest
+    from .mrpack import project_logo
+    rec = load_record(inst)
+    if rec is None or rec.logo:
+        return None
+    if not rec.project_id:
+        for pack in sorted(pack_cache.glob("*.zip")):
+            try:
+                manifest = read_manifest(pack)
+            except PackError:
+                continue
+            if (manifest.get("name"), str(manifest.get("version") or ""), manifest["minecraft"]["version"]) != \
+                    (rec.name, rec.version, inst.game_version):
+                continue
+            sha1 = sha1_of(pack)
+            origin = identify_cf_pack(client, pack, sha1, (inst.name,)) if sha1 else {}
+            if origin:
+                rec.project_id, rec.version_id = origin["project_id"], origin["id"]
+                break
+    logo = project_logo(client, rec.project_id, logo_cache) if rec.project_id else None
+    rec.logo = True
+    save_record(inst, rec)
+    return logo
+
+
+def logo_done(inst: Instance) -> None:
+    """The logo question is settled: Reset Icon stays reset, and Craftd doesn't look it up again."""
+    rec = load_record(inst)
+    if rec is not None and not rec.logo:
+        rec.logo = True
+        save_record(inst, rec)
 
 
 # ---- packs installed before 1.6.4 ------------------------------------------------------------------------------
@@ -154,8 +215,9 @@ def newer_versions(client, rec: PackRecord) -> tuple[list[dict], dict | None]:
         installed
 
 
-def changelog(versions: list[dict], target: dict) -> str:
-    """Markdown: what changed in each version up to `target` (versions newest first, all newer than installed)."""
+def changelog(versions: list[dict], target: dict, client=None) -> str:
+    """Markdown: what changed in each version up to `target` (versions newest first, all newer than installed).
+    CurseForge versions carry no changelog: with a client, it's fetched for each."""
     parts = []
     started = False
     for v in versions:
@@ -165,7 +227,13 @@ def changelog(versions: list[dict], target: dict) -> str:
             continue
         title = v.get("name") or v.get("version_number") or "?"
         date = (v.get("date_published") or "")[:10]
-        text = (v.get("changelog") or "").strip() or "_No changelog for this version._"
+        text = (v.get("changelog") or "").strip()
+        if not text and client is not None and v.get("source") == "curseforge":
+            try:
+                text = client.changelog(v).strip()
+            except Exception:
+                text = ""
+        text = text or "_No changelog for this version._"
         parts.append(f"## {title}\n*{date}*\n\n{text}")
     return "\n\n".join(parts)
 
@@ -176,6 +244,9 @@ def download_pack(client, version: dict, cache_dir: Path) -> Path:
     f = next((x for x in files if x.get("primary")), files[0] if files else None)
     if not f:
         raise PackError("That version of the modpack has no file to download")
+    if not f.get("url"):
+        raise PackError("The modpack's author only allows downloads from the CurseForge website: download it there "
+                        f"({version.get('page_url') or 'curseforge.com'}) and drop the zip on Craftd")
     dest = cache_dir / f["filename"]
     sha1 = (f.get("hashes") or {}).get("sha1")
     if not dest.is_file() or (sha1 and sha1_of(dest) != sha1):
@@ -203,6 +274,7 @@ class UpdatePlan:
     updated: list[tuple[str, str]] = field(default_factory=list)  # (old file name, new file name)
     added: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
+    manual: list = field(default_factory=list)  # ManualFile: CurseForge files to download by hand (after apply)
     game_change: tuple[str, str] | None = None  # Minecraft version (old, new)
     loader_change: tuple[str, str] | None = None  # "Fabric 0.17.2" → "Fabric 0.18.0"
 
@@ -277,7 +349,7 @@ def _pairs(old_only: dict[str, str], new_only: dict[str, PackFile], client) -> d
 
 def plan(inst: Instance, rec: PackRecord, pack: Path, client=None) -> UpdatePlan:
     """What updating to `pack` would do. Reads the instance; changes nothing."""
-    index = read_index(pack)
+    index = open_index(client, pack)
     new_over = override_hashes(pack)
     gd = inst.game_dir
     out = UpdatePlan(index, pack)
@@ -385,6 +457,8 @@ def apply(inst: Instance, rec: PackRecord, up: UpdatePlan, client, manager, vers
         for n, fetch in enumerate(up.fetch, 1):
             if cancel is not None and cancel.is_set():
                 raise UpdateCancelled("Cancelled")
+            if not fetch.file.url:
+                continue  # a CurseForge file to download by hand: listed in up.manual below
             progress(f"Downloading {n}/{total}: {PurePosixPath(fetch.file.path).name}")
             client.download(fetch.file.url, staging.joinpath(*PurePosixPath(fetch.file.path).parts), fetch.file.sha1)
             if step:
@@ -413,11 +487,18 @@ def apply(inst: Instance, rec: PackRecord, up: UpdatePlan, client, manager, vers
     for rel in up.remove:
         keep_copy(rel, move=True)
     progress("Putting the new files in…")
+    from .mrpack import manual_item
+    up.manual = []
     for fetch in up.fetch:
         rel = fetch.file.path
         for candidate in (rel, rel + DISABLED):
             keep_copy(candidate, move=True)
         dest = gd.joinpath(*PurePosixPath(rel + (DISABLED if fetch.disabled else "")).parts)
+        if not fetch.file.url:
+            item = manual_item(fetch.file, gd.joinpath(*PurePosixPath(rel).parts))
+            item.disabled = fetch.disabled
+            up.manual.append(item)
+            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(staging.joinpath(*PurePosixPath(rel).parts)), str(dest))
     shutil.rmtree(staging, ignore_errors=True)
@@ -441,5 +522,5 @@ def apply(inst: Instance, rec: PackRecord, up: UpdatePlan, client, manager, vers
     save_record(inst, PackRecord(name=up.index.name, version=up.index.version or version.get("version_number", ""),
                                  project_id=rec.project_id or version.get("project_id", ""),
                                  version_id=version.get("id", ""), files={f.path: f.sha1 for f in up.index.files},
-                                 overrides=new_over))
+                                 overrides=new_over, logo=rec.logo))
     return inst

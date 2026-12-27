@@ -1,5 +1,8 @@
 """Add from Modrinth: a store-style browser with tabs for Mods, Resource Packs and Shaders.
 
+1.7.0: mods can come from CurseForge too (the Modrinth | CurseForge switch, shown when this copy of Craftd has a
+CurseForge key). CurseForge projects use ids starting with "cf:", so one queue can hold mods from both.
+
 Cards with icons, category chips, sorting, "hide installed", a details panel with a
 version picker, and an install queue at the bottom. Resource packs go in the instance's
 resourcepacks folder, shaders in shaderpacks; the Shaders tab offers Iris + Sodium when missing.
@@ -9,15 +12,16 @@ from __future__ import annotations
 
 import hashlib
 import re
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
-from PySide6.QtCore import QEvent, QObject, QRect, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QEvent, QObject, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSizePolicy, QSplitter, QStyle,
+    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSizePolicy, QSplitter, QStyle,
     QScrollArea, QStyledItemDelegate, QTabBar, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -25,8 +29,9 @@ from ..core import Craftd
 from ..instances import Instance, compatible_loaders
 from ..modrinth import USER_AGENT
 from .. import packs as packlib
-from . import theme
-from .widgets import ElidedLabel, FlowLayout, flow_row
+from . import frames, theme
+from .blocks import INK
+from .widgets import ElidedLabel, FlowLayout, SearchBox, add_search, flow_row
 from .workers import Runner
 
 SORTS = [("Relevance", "relevance"), ("Most downloaded", "downloads"), ("Most followed", "follows"),
@@ -85,6 +90,8 @@ def relative_time(iso: str | None) -> str:
 
 
 def category_label(slug: str) -> str:
+    if not slug.islower() or " " in slug:  # CurseForge gives names ("Utility & QoL"), not slugs
+        return slug
     labels = {s: label for cats in KIND_CATEGORIES.values() for label, s in cats if s}
     labels.update(potato="Potato PC", low="Low-end PCs", medium="Mid-range PCs", high="High-end PCs")
     return labels.get(slug, slug.replace("-", " ").capitalize())
@@ -154,25 +161,15 @@ class IconLoader(QObject):
         self.loaded.emit(url)
 
 
-def rounded(pm: QPixmap, size: int, radius: float) -> QPixmap:
+def square(pm: QPixmap, size: int) -> QPixmap:
+    """A project's icon cut to a square, `size` wide."""
     scaled = pm.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
                        Qt.TransformationMode.SmoothTransformation)
-    out = QPixmap(size, size)
-    out.fill(Qt.GlobalColor.transparent)
-    p = QPainter(out)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    path = QPainterPath()
-    path.addRoundedRect(QRectF(0, 0, size, size), radius, radius)
-    p.setClipPath(path)
-    p.drawPixmap((size - scaled.width()) // 2, (size - scaled.height()) // 2, scaled)
-    p.end()
-    return out
+    return scaled.copy((scaled.width() - size) // 2, (scaled.height() - size) // 2, size, size)
 
 
 def draw_placeholder(painter: QPainter, rect: QRect, title: str, font: QFont) -> None:
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(theme.color("selected")))
-    painter.drawRoundedRect(QRectF(rect), 10, 10)
+    painter.fillRect(rect, QColor(theme.color("selected")))
     initials = "".join(w[0] for w in re.findall(r"[A-Za-z0-9]+", title)[:2]).upper() or "?"
     painter.setPen(QColor(theme.color("accent")))
     painter.setFont(font)
@@ -242,7 +239,7 @@ class ModCardDelegate(QStyledItemDelegate):
         icon = QRect(r.left() + 14, r.center().y() - self.ICON // 2, self.ICON, self.ICON)
         pm = self.browser.icons.get(hit.get("icon_url"))
         if pm:
-            painter.drawPixmap(icon, rounded(pm, self.ICON, 10))
+            painter.drawPixmap(icon, square(pm, self.ICON))
         else:
             draw_placeholder(painter, icon, hit.get("title", "?"), title_f)
 
@@ -286,10 +283,9 @@ class ModCardDelegate(QStyledItemDelegate):
             painter.drawText(btn, Qt.AlignmentFlag.AlignCenter, "Installed")
         else:
             queued = state == "queued"
-            painter.setBrush(QColor(theme.color("raised")))
-            painter.setPen(QColor(theme.color("accent" if queued else "border")))
-            painter.drawRoundedRect(QRectF(btn).adjusted(0.5, 0.5, -0.5, -0.5), 7, 7)
-            painter.setPen(QColor(theme.color("available" if queued else "text")))
+            block = "green" if queued else "stone" if theme.is_dark() else "quartz"
+            frames.draw_block(painter, btn, block, zlib.crc32(pid.encode()))
+            painter.setPen(QColor(INK[block][1]))
             painter.drawText(btn, Qt.AlignmentFlag.AlignCenter, "✓  Added" if queued else "+  Add")
         painter.restore()
 
@@ -423,8 +419,15 @@ class DetailPanel(QFrame):
         self.author.setText(f"by {hit.get('author', '')}")
         self.summary.setText(hit.get("description", ""))
         cats = ", ".join(category_label(c) for c in (hit.get("display_categories") or []) if c not in LOADER_TAGS)
+        follows = f"♥ {short_number(hit.get('follows'))}" if hit.get("follows") is not None else ""
         self.stats.setText(" · ".join(filter(None, [
-            f"↓ {short_number(hit.get('downloads'))} downloads", f"♥ {short_number(hit.get('follows'))}", cats])))
+            f"↓ {short_number(hit.get('downloads'))} downloads", follows, cats])))
+        on_cf = hit.get("source") == "curseforge"
+        self.link_btn.setText("CurseForge ↗" if on_cf else "Modrinth ↗")
+        self.link_btn.setToolTip("View it on curseforge.com" if on_cf else "View it on modrinth.com")
+        if on_cf and hit.get("allow_distribution") is False:
+            self.summary.setText(hit.get("description", "") + "\n\n⚠ Its author only allows downloads from the "
+                                 "CurseForge website: when you install it, Craftd opens its page for you.")
         self._set_icon()
         self.gallery.hide()
         self.gallery_url = None
@@ -493,7 +496,7 @@ class DetailPanel(QFrame):
             return
         pm = self.browser.icons.get(self.hit.get("icon_url"))
         if pm:
-            self.icon.setPixmap(rounded(pm, 56, 12))
+            self.icon.setPixmap(square(pm, 56))
         else:
             canvas = QPixmap(56, 56)
             canvas.fill(Qt.GlobalColor.transparent)
@@ -562,7 +565,9 @@ class DetailPanel(QFrame):
             self.browser.toggle_queue(self.hit["project_id"], self.version.currentData())
 
     def _open_link(self) -> None:
-        if self.hit:
+        if self.hit and self.hit.get("page_url"):
+            QDesktopServices.openUrl(QUrl(self.hit["page_url"]))
+        elif self.hit:
             QDesktopServices.openUrl(QUrl(f"https://modrinth.com/{self.browser.kind}/"
                                           f"{self.hit.get('slug') or self.hit['project_id']}"))
 
@@ -608,6 +613,28 @@ class BrowseModsDialog(QDialog):
             self.kind_tabs.setTabToolTip(0, "Vanilla Minecraft can't load mods.")
         self.kind_tabs.setCurrentIndex(KINDS.index(kind))
 
+        # where mods come from: Modrinth | CurseForge (mods only, and only with a CurseForge key)
+        self.source = "modrinth"
+        self.source_group = QButtonGroup(self)
+        self.source_group.setExclusive(True)
+        self.source_btns = {}
+        for key, label in (("modrinth", "Modrinth"), ("curseforge", "CurseForge")):
+            btn = QPushButton(label)
+            btn.setObjectName("Chip")
+            btn.setCheckable(True)
+            btn.setChecked(key == "modrinth")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setToolTip(f"Search {label}")
+            self.source_group.addButton(btn)
+            self.source_btns[key] = btn
+        self.source_row = QWidget()
+        source_layout = QHBoxLayout(self.source_row)
+        source_layout.setContentsMargins(0, 0, 0, 0)
+        source_layout.setSpacing(6)
+        for btn in self.source_btns.values():
+            source_layout.addWidget(btn)
+        self.source_group.buttonClicked.connect(self._source_clicked)
+
         # header
         self.title_label = QLabel()
         self.title_label.setObjectName("DialogTitle")
@@ -620,10 +647,10 @@ class BrowseModsDialog(QDialog):
         header.addSpacing(6)
         header.addWidget(self.badge)
         header.addWidget(target, 1)
+        header.addWidget(self.source_row)
 
         # toolbar
-        self.search = QLineEdit()
-        self.search.setClearButtonEnabled(True)
+        self.search = SearchBox()
         self.sort = QComboBox()
         for label, key in SORTS:
             self.sort.addItem(label, key)
@@ -631,7 +658,7 @@ class BrowseModsDialog(QDialog):
         self.hide_installed = QCheckBox("Hide installed")
         self.hide_installed.setChecked(app.settings.hide_installed)  # Settings → Mods
         toolbar = QHBoxLayout()
-        toolbar.addWidget(self.search, 1)
+        add_search(toolbar, self.search)
         toolbar.addWidget(self.sort)
         toolbar.addSpacing(6)
         toolbar.addWidget(self.hide_installed)
@@ -685,6 +712,8 @@ class BrowseModsDialog(QDialog):
         split.setStretchFactor(1, 2)
         split.setSizes([560, 500])  # room for both detail buttons on one line at Default text
         split.setChildrenCollapsible(False)
+        split.setObjectName("Gap")  # the two frames don't touch
+        split.setHandleWidth(10)
 
         # queue bar
         # Two one-line labels instead of one that wraps: the bar stays the same height whatever is queued,
@@ -766,6 +795,27 @@ class BrowseModsDialog(QDialog):
             return self.inst.summary
         return f"Minecraft {self.inst.game_version}"
 
+    @property
+    def source_name(self) -> str:
+        return "CurseForge" if self.searching_curseforge else "Modrinth"
+
+    @property
+    def searching_curseforge(self) -> bool:
+        return self.kind == "mod" and self.source == "curseforge"
+
+    def set_source(self, source: str) -> None:
+        if source == "curseforge" and not getattr(self.app.client, "has_curseforge", False):
+            source = "modrinth"
+        self.source = source
+        self.source_btns[source].setChecked(True)
+        self._apply_kind()
+        self.new_search()
+
+    def _source_clicked(self, btn) -> None:
+        source = next(k for k, b in self.source_btns.items() if b is btn)
+        if source != self.source:
+            self.set_source(source)
+
     def _count(self, n: int) -> str:
         return f"{n} {self.noun if n == 1 else self.plural}"
 
@@ -773,6 +823,7 @@ class BrowseModsDialog(QDialog):
         inst, kind = self.inst, self.kind
         self.setWindowTitle(f"Add {self.plural} to {inst.name}")
         self.title_label.setText(f"Add {self.plural}")
+        self.source_row.setVisible(kind == "mod" and getattr(self.app.client, "has_curseforge", False))
         if kind == "resourcepack":
             self.badge.setText(inst.game_version)
             self.badge.setToolTip(f"Only resource packs made for Minecraft {inst.game_version} are shown.")
@@ -781,7 +832,7 @@ class BrowseModsDialog(QDialog):
             self.badge.setToolTip(f"Only mods with a build for Minecraft {inst.game_version} on {inst.loader_label} "
                                   f"are shown." if kind == "mod" else
                                   f"Only shaders made for Minecraft {inst.game_version} are shown.")
-        self.search.setPlaceholderText(f"Search {self.plural} for {inst.game_version}"
+        self.search.setPlaceholderText(f"Search {self.source_name} {self.plural} for {inst.game_version}"
                                        + (f" {inst.loader_label}" if kind == "mod" else ""))
         # chips for this tab
         for b in self.chip_group.buttons():
@@ -920,9 +971,11 @@ class BrowseModsDialog(QDialog):
         query, index, category = self.search.text().strip(), self.sort.currentData(), self.category()
         loaders = compatible_loaders(self.inst.loader) if kind == "mod" else list(packlib.KINDS[kind].loaders)
 
+        source = "curseforge" if self.searching_curseforge else "modrinth"
+
         def work(progress):
             return self.app.client.search(query, loaders, self.inst.game_version, self.PAGE_SIZE, offset,
-                                          index=index, category=category, project_type=kind)
+                                          index=index, category=category, project_type=kind, source=source)
 
         self.runner.run(work, on_done=lambda res: self._got_page(token, res),
                         on_error=lambda msg: self._search_failed(token, msg), progress=lambda _: None)
@@ -947,7 +1000,7 @@ class BrowseModsDialog(QDialog):
     def _search_failed(self, token: int, msg: str) -> None:
         if token == self._token:
             self.loading = False
-            self.status.setText(f"Couldn't reach Modrinth: {msg}")
+            self.status.setText(f"Couldn't reach {self.source_name}: {msg}")
 
     def _visible(self, hit: dict) -> bool:
         return not (self.hide_installed.isChecked() and hit["project_id"] in self.installed_ids)
@@ -1064,6 +1117,13 @@ class BrowseModsDialog(QDialog):
                                  if report.installed else None)
             if report.failed or report.missing_deps:
                 QMessageBox.warning(self, "Craftd", report.summary())
+            if report.manual:
+                from .manualdl import offer
+
+                def added(_item):
+                    self.changed = True
+                    self._load_installed("mod")
+                offer(self, report.manual, on_added=added)
             self._load_installed(kind)
             self.detail.refresh_state()
 

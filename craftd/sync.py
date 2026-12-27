@@ -140,11 +140,9 @@ class CarryOver:
                 to_resolve.append(cand)
 
         if to_resolve:
-            progress(f"Checking {len(to_resolve)} mods against Modrinth for {target.summary}…")
+            progress(f"Checking {len(to_resolve)} mods for {target.summary}…")
             by_hash = {c.representative.sha1: c for c in to_resolve}
-            latest = self.client.latest_versions_for(
-                list(by_hash), compatible_loaders(target.loader), [target.game_version]
-            )
+            latest = self.installer.latest_for(target, [(h, c.project_id) for h, c in by_hash.items()])
             for sha1, cand in by_hash.items():
                 if sha1 in latest:
                     cand.status, cand.target_version = Status.AVAILABLE, latest[sha1]
@@ -282,9 +280,7 @@ class CarryOver:
         entries = [e for e in entries if e["project_id"] not in installed]
         if not entries:
             return []
-        latest = self.client.latest_versions_for(
-            [e["sha1"] for e in entries], compatible_loaders(target.loader), [target.game_version]
-        )
+        latest = self.installer.latest_for(target, [(e["sha1"], e["project_id"]) for e in entries])
         ready = []
         for e in entries:
             if e["sha1"] in latest:

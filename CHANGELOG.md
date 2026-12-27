@@ -2,6 +2,156 @@
 
 All notable changes to Craftd. Newest first.
 
+## [1.8.3] - 2026-12-27 · Blocky everything
+
+### Changed
+- **Lists, panels and menus are blocky too.** No more rounded corners anywhere: lists look sunken in, while panels, cards
+  and menus stand out a little, in both themes. Whatever you've picked gets a green frame
+- **Checkboxes are pixel art with a white tick on green.** Before, a ticked one was only a filled green square. Radio
+  buttons are pixel circles, so "pick one" and "tick any" are still easy to tell apart
+- **+ Add** in Add Mods and the play buttons on Rail's cards are blocks like every other button. A mod you've added turns
+  its button green
+- Scroll bars, progress bars, mod icons, the guide and the Layout page's little pictures are square as well
+- The lists in Import from Prism, MultiMC and the other launchers have a frame, like Craftd's other lists
+
+### Fixed
+- **Share Instance** cut off the text at the top and squeezed the list of worlds. It now makes itself tall enough
+- A checkbox that's ticked but grayed out looked empty. It shows its tick now
+- Checkboxes in lists were so close together that they touched
+- With **Large** text: the import windows cut off text, and checkboxes stayed small. They grow with the text now
+- In Light, a gray strip showed behind the buttons in Add Mods' details
+
+## [1.8.2] - 2026-12-27 · Blocky text boxes and green arrows
+
+### Changed
+- **Text boxes, dropdowns and number boxes are blocky too**: square pixel frames that look sunken, to go with the
+  buttons, in both themes. The one you're typing in gets a green frame
+- **Their arrows are easy to see**: dark arrows on bright green buttons, like the ones in the skin editor's color
+  window (which are squared off now too). An arrow turns gray when the number can't go any higher or lower
+- **Search bars stop growing in a wide window**: Instances (Rail and Classic), Browse Modpacks, Add Mods and the Game Log
+
+### Fixed
+- New Instance could squeeze its rows and cut off the bottom of the name. It now makes itself tall enough
+- In Light, the hints in empty boxes ("Search instances") were nearly black, like something you'd typed. They're gray now
+- With **Large** text: Settings' page names, New Instance's **Show snapshots** and Browse Modpacks' filters were cut off
+- The skin editor's color code box was too narrow for see-through colors, which have two more characters
+
+## [1.8.1] - 2026-12-26 · Faster with big modpacks
+
+### Faster
+- **Long mod lists no longer freeze the window.** Craftd measured the Source column again for every row it added, so
+  turning a mod on or off, Refresh and switching themes took seconds in instances with hundreds of mods. With 450 mods,
+  turning one off went from 1.9 s to about 0.04 s. Packs & Shaders and Carry Over's lists got the same fix
+- **World sizes are measured in the background.** Opening Carry Over or Instance Settings no longer waits for them; the
+  window for picking worlds shows "measuring…" until they're in
+- **Recent searches are remembered for five minutes**, so switching between Modrinth and CurseForge, or a filter on and
+  off, shows the same results right away. **Settings → Storage → Clear Cache** forgets them
+
+### Changed
+- No more shadow behind the text on buttons
+
+### Fixed
+- The square next to **Sign In** kept the old theme's color after switching themes
+
+## [1.8.0] - 2026-12-26 · Setup, a guide, and Minecraft-style buttons
+
+### Added
+- **Setup, the first time Craftd starts.** Six steps, and you can skip any of them: **Welcome**, **Sign in**, **Your
+  launchers**, **Your look**, **Carry Over** and **All set**. Nothing is brought in, made or changed until you press
+  that step's green button
+  - **Your launchers** finds your instances in Prism, MultiMC, the Minecraft Launcher, the Modrinth App and CurseForge,
+    with how many mods they have. Tick whole launchers, or press **Choose…** to pick instances. They're linked where
+    they are, like with Import from. Ones you leave out don't show up in the "Found N instances" note afterwards
+  - **Your look** picks a layout and a theme, and shows the theme right away
+  - **Carry Over** checks which of your mods have a build for the newest Minecraft, then makes a new instance with them,
+    your packs and your settings. Mods without a build yet go on its waitlist. It can bring copies of the worlds too:
+    ticked only when every mod is coming, since the others' blocks would disappear from the copies. This step is left
+    out when there's nothing to carry over
+  - The steps come in one row at a time. With Windows' **Animation effects** off, they just change
+- **A guide** that lights up one part of Craftd at a time, in nine short steps: the account button, Settings, adding an
+  instance, your instances, Play, the tabs, Mods and Carry Over. It works in all three layouts. Use the buttons or the
+  arrow keys; Esc stops it. With no instances yet it shows the first four steps, and offers the rest once you have one
+- **Settings → Guide**: start the guide again, jump to one part with **Show Me**, or **Run Setup Again**
+- Updating from an older version? You won't see the setup; a note offers the tour once instead
+
+### Changed
+- **Minecraft-style buttons everywhere**: stone in Dark (Netherite), quartz in Light (Iron), and green for main buttons
+  and switched-on ones. The textures are Craftd's own, drawn to look like the blocks. They're sharp at 125% and 150%
+  Windows scaling too
+
+### Faster
+- **Closing Settings no longer restyles all of Craftd** when the theme and text size didn't change (about 0.3 s each
+  time)
+- Settings windows are thrown away after use. Each one used to stay in memory and slow down every later theme change
+
+### Fixed
+- Text on some buttons was cut off: the Modrinth | CurseForge switch in Browse Modpacks (it moved up next to the title,
+  like in Add Mods), and with **Large** text the Classic layout's side panel, Browse Modpacks' **View on Modrinth** and
+  the Skins page's **Save to Library**
+
+## [1.7.1] - 2026-12-25 · Logos for CurseForge modpacks
+
+### Added
+- **CurseForge modpacks show their own logo** in the Instances area, like Modrinth modpacks do, instead of the grass
+  block. It works for packs from Browse Modpacks and for CurseForge zips you drop or open
+- **Packs you already installed get their logo too**: Craftd looks for it once, in the background, the next time it
+  starts. It never replaces an icon you picked, and Reset Icon stays reset. If you're offline it tries again next time
+- Copy Instance keeps the instance's icon
+
+### Fixed
+- Craftd now remembers exactly which modpack you picked in Browse Modpacks instead of working it out from the file
+  afterwards. If CurseForge doesn't recognize a zip by its fingerprint, Craftd finds it by name and checks its SHA-1.
+  Update Modpack relies on this too, so it now appears for packs that weren't recognized before
+- A logo that can't be downloaded is noted in `craftd.log`
+
+## [1.7.0] - 2026-12-25 · CurseForge mods and modpacks
+
+### Added
+- **CurseForge as a second source.** Craftd now finds, installs and updates mods and modpacks from CurseForge as
+  well as Modrinth (it needs a CurseForge API key: see the README; without one Craftd works with Modrinth only)
+  - **Add Mods…** (it was Add from Modrinth…) has a **Modrinth | CurseForge** switch on the Mods tab. One queue holds
+    mods from both, and their required dependencies come along. CurseForge results show the author and a
+    **CurseForge ↗** link
+  - **Browse Modpacks** has the same switch, and installs CurseForge modpacks as new instances
+  - **CurseForge modpack zips** install too: drop one on the window, or **Import from → Modpack file**
+  - **Update Modpack…** works for CurseForge modpacks, with each version's changelog from CurseForge
+- **Jars from CurseForge are recognized**: ones Modrinth doesn't know are looked up on CurseForge by their
+  fingerprint. The **Source** column says **CurseForge**, and **Check for Updates**, **Update**, **Change Version…**,
+  **View on CurseForge ↗**, **Carry Over** and its waitlist all work for them
+- **Download from CurseForge** window: some CurseForge authors only allow downloads from their website, so Craftd
+  never downloads those files itself. It opens each file's page (**Open Page**, or **Open All Pages**); you download it
+  there, and Craftd picks it up from your Downloads folder by itself, checking its SHA-1 (or drop the file on the
+  window, or **Add File…**). It works for new mods, updates and modpacks
+- **Export List** links CurseForge mods to their CurseForge page
+- Downloads from CurseForge's file servers (`*.forgecdn.net`) send the API key, which CurseForge requires since July
+  2026. The key goes only to CurseForge's own servers, also when a download is redirected
+
+### Faster
+- **Rescanning mods is about 50× faster.** Craftd remembers each jar's SHA-1 (and its name, version and CurseForge
+  fingerprint) by its size and modified time, so only new or changed jars are read again. This runs on every instance
+  switch, install and on/off toggle: 240 mods went from 711 ms to 13 ms. Resource packs and shaders too
+- **Launching checks Minecraft's files without re-hashing them.** The client jar and every library (about 110 MB, more
+  with Forge) were hashed on every launch; now only files that changed are (180 ms → 1 ms here, more on slower disks)
+- **CurseForge fingerprints are about 60× faster** with the `murmurhash2` package (now in `requirements.txt`). A first
+  scan with 40 CurseForge mods went from 7.4 s to 0.9 s. Without the package Craftd still works, just slower
+- **Check for Updates asks CurseForge about all its mods at once** (2 requests instead of one per mod: 40 mods went
+  from 3.2 s to 0.24 s). Carry Over and its waitlist use the same lookup
+- **Switching instances is about 5× faster** (106 ms → 19 ms): instance files are read again only when they change,
+  other launchers' folders at most every 3 seconds, icons are made once, and the Carry Over tab fills in only when
+  you open it (it used to scan the other instance's worlds and check the waitlist online on every click)
+- A file changed in the last 2 seconds is always read again, so a cache can never miss a quick edit
+
+### Fixed
+- An error box ("'list' object has no attribute 'get'") after opening or closing some big modpacks, like All the
+  Mods 10: one of its mods lists its dependencies as `[[dependencies]]` instead of `[[dependencies.<mod id>]]`, and
+  the mod check didn't expect that. Both forms work now, and a jar Craftd can't read is skipped (and logged) instead of
+  stopping the check for every other mod
+
+### Changed
+- The `curseforge.key` file and the key baked into a build (`craftd/_baked.py`) are in `.gitignore`. `build_exe.bat`
+  bakes the key into `Craftd.exe` for one build and deletes the file again right after
+- Export List's "Modrinth links" checkbox is now just "Links"
+
 ## [1.6.4] - 2026-12-21 · Modpack updates, export the mod list, drag and drop, desktop shortcuts
 
 ### Added

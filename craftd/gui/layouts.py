@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from . import pixelart, theme
 from .grid import default_folder_icon
+from .widgets import add_search
 
 RAIL_ART = Path(__file__).resolve().parent.parent / "assets" / "rail"
 
@@ -293,7 +294,6 @@ class ClassicShell(Shell):
         head.addWidget(win.back_btn)
         head.addWidget(win.section, 1)
         head.addWidget(win.play_last_btn)
-        win.search.setFixedWidth(240)
         head.addWidget(win.search)
         self.sort = sort_box(win)
         head.addWidget(self.sort)
@@ -303,7 +303,6 @@ class ClassicShell(Shell):
 
         panel = QFrame()
         panel.setObjectName("SidePanel")
-        panel.setFixedWidth(260)
         s = QVBoxLayout(panel)
         s.setContentsMargins(16, 16, 16, 12)
         s.setSpacing(7)
@@ -341,6 +340,7 @@ class ClassicShell(Shell):
         s.addWidget(win.remove_btn)
         s.addStretch(1)
         self.panel = panel
+        self._panel_width()
         self.edge = QFrame()
         self.edge.setFrameShape(QFrame.Shape.VLine)
         self.edge.setFixedWidth(1)
@@ -352,6 +352,14 @@ class ClassicShell(Shell):
         win.stack = None
         win.sort_key = "name"
         return root
+
+    def _panel_width(self) -> None:
+        """Wide enough for its longest button, also with Large text."""
+        room = max(b.fontMetrics().horizontalAdvance(b.text()) for b in self.actions) + 24
+        self.panel.setFixedWidth(max(260, room + 32))
+
+    def retheme(self) -> None:
+        self._panel_width()
 
     def back(self) -> bool:
         return False
@@ -546,9 +554,7 @@ class RailShell(Shell):
             tools.addWidget(chip)
             self.chips[key] = chip
         tools.addSpacing(10)
-        win.search.setMinimumWidth(160)
-        win.search.setMaximumWidth(16777215)
-        tools.addWidget(win.search, 1)
+        add_search(tools, win.search)
         self.sort = sort_box(win)
         tools.addWidget(self.sort)
         p.addLayout(tools)
@@ -775,27 +781,26 @@ class LayoutPicture(QWidget):
         win = QRectF(0.5, 0.5, w - 1, h - 1)
         p.setPen(c("border"))
         p.setBrush(c("bg"))
-        p.drawRoundedRect(win, 8, 8)
+        p.drawRect(win)
         p.setPen(Qt.PenStyle.NoPen)
 
-        def box(x, y, bw, bh, role, r=2):
-            p.setBrush(c(role))
-            p.drawRoundedRect(QRectF(x, y, bw, bh), r, r)
+        def box(x, y, bw, bh, role):
+            p.fillRect(QRectF(x, y, bw, bh), c(role))
 
         def tiles(x, y, cols, rows, size, gap, first_selected=1):
             n = 0
             for j in range(rows):
                 for i in range(cols):
                     box(x + i * (size + gap), y + j * (size + gap), size, size,
-                        "accent" if n == first_selected else "faint", 2)
+                        "accent" if n == first_selected else "faint")
                     n += 1
 
         def lines(x, y, lw, count, step=9):
             for k in range(count):
-                box(x, y + k * step, lw * (0.9 if k % 2 else 1), 3, "raised", 1)
+                box(x, y + k * step, lw * (0.9 if k % 2 else 1), 3, "raised")
 
         if self.key == "craftd":
-            box(1, 1, 66, h - 2, "sidebar", 7)
+            box(1, 1, 66, h - 2, "sidebar")
             box(8, 8, 36, 7, "accent")
             tiles(8, 22, 3, 2, 14, 5)
             for k in range(4):
@@ -805,36 +810,36 @@ class LayoutPicture(QWidget):
             box(76, 28, 136, 4, "raised")
             lines(76, 42, 136, 9)
         elif self.key == "classic":
-            box(1, 1, w - 2, 20, "sidebar", 7)
+            box(1, 1, w - 2, 20, "sidebar")
             box(8, 6, 30, 9, "accent")
             for k in range(3):
                 box(44 + k * 26, 6, 22, 9, "raised")
             box(186, 6, 26, 9, "raised")
             tiles(10, 30, 6, 3, 14, 9, first_selected=1)
-            box(160, 22, w - 161, h - 32, "surface", 0)
+            box(160, 22, w - 161, h - 32, "surface")
             box(172, 30, 28, 22, "faint")
             box(166, 60, 40, 8, "accent")
             for k in range(5):
                 box(166, 72 + k * 10, 40, 7, "raised")
-            box(1, h - 10, w - 2, 9, "sidebar", 3)
+            box(1, h - 10, w - 2, 9, "sidebar")
         else:  # rail
-            box(1, 1, 24, h - 2, "sidebar", 7)
+            box(1, 1, 24, h - 2, "sidebar")
             for k in range(3):
                 box(6, 12 + k * 18, 14, 14, "accent" if k == 0 else "faint")
-            box(6, 70, 14, 1, "border", 0)
+            box(6, 70, 14, 1, "border")
             for k in range(2):
                 box(6, 78 + k * 18, 14, 14, "faint")
-            box(26, 1, w - 27, 14, "sidebar", 0)
+            box(26, 1, w - 27, 14, "sidebar")
             box(34, 22, 50, 8, "text")
             for k in range(3):
                 box(34 + k * 26, 36, 22, 8, "accent" if k == 0 else "raised")
             for j in range(3):
                 for i in range(2):
                     x, y = 34 + i * 92, 52 + j * 27
-                    box(x, y, 86, 22, "selected" if (i, j) == (1, 0) else "surface", 4)
+                    box(x, y, 86, 22, "selected" if (i, j) == (1, 0) else "surface")
                     box(x + 4, y + 4, 14, 14, "faint")
-                    box(x + 22, y + 6, 36, 4, "text", 1)
-                    box(x + 70, y + 6, 11, 10, "accent", 2)
+                    box(x + 22, y + 6, 36, 4, "text")
+                    box(x + 70, y + 6, 11, 10, "accent")
         p.end()
 
 
@@ -852,7 +857,7 @@ class LayoutCard(QFrame):
         self.note.setObjectName("Muted")
         self.note.setWordWrap(True)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setContentsMargins(6, 6, 6, 6)
         lay.addWidget(self.picture)
         lay.addWidget(self.radio)
         lay.addWidget(self.note)

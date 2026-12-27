@@ -74,12 +74,14 @@ class UpdateModpackDialog(QDialog):
         self.bar.hide()
         self.steps = _Steps(self)
         self.steps.moved.connect(self._step)
-        self.status = _muted("Checking Modrinth for newer versions…")
+        self.on_cf = rec.project_id.startswith("cf:")
+        site = "CurseForge" if self.on_cf else "Modrinth"
+        self.status = _muted(f"Checking {site} for newer versions…")
 
         self.buttons = QDialogButtonBox()
-        self.page_btn = QPushButton("View on Modrinth")
-        self.page_btn.clicked.connect(lambda: QDesktopServices.openUrl(
-            QUrl(f"https://modrinth.com/modpack/{rec.project_id}")))
+        self.page_btn = QPushButton(f"View on {site}")
+        self.page_url = "" if self.on_cf else f"https://modrinth.com/modpack/{rec.project_id}"
+        self.page_btn.clicked.connect(self._open_page)
         self.buttons.addButton(self.page_btn, QDialogButtonBox.ButtonRole.HelpRole)
         self.update_btn = self.buttons.addButton("Update", QDialogButtonBox.ButtonRole.AcceptRole)
         self.update_btn.setProperty("primary", True)
@@ -103,10 +105,21 @@ class UpdateModpackDialog(QDialog):
         self.runner.run(lambda _p: packupdate.newer_versions(app.client, rec), on_done=self._got_versions,
                         on_error=self._failed)
 
+    def _open_page(self) -> None:
+        url = self.page_url
+        if not url and self.on_cf:  # the modpack's page: its versions carry it ("…/files/123" → the project)
+            found = next((v.get("page_url") for v in self.versions if v.get("page_url")), "")
+            url = found.split("/files/")[0] if found else ""
+        if not url and self.on_cf:
+            url = f"https://www.curseforge.com/projects/{self.rec.project_id[3:]}"
+        QDesktopServices.openUrl(QUrl(url))
+
     # ---- choosing a version ----------------------------------------------------------------------------------
     def _got_versions(self, result) -> None:
         newer, installed = result
         self.versions = newer
+        if installed and installed.get("page_url"):
+            self.page_url = installed["page_url"].split("/files/")[0]
         if installed:
             self.installed.setText(self._installed_text((installed.get("date_published") or "")[:10]))
         if not newer:
@@ -139,7 +152,10 @@ class UpdateModpackDialog(QDialog):
         target = self.target()
         if not target:
             return
-        self.log.setMarkdown(packupdate.changelog(self.versions, target))
+        if self.on_cf:
+            self.log.setMarkdown("*Loading the changelog from CurseForge…*")
+        else:
+            self.log.setMarkdown(packupdate.changelog(self.versions, target))
         self.plan = None
         self.update_btn.setEnabled(False)
         self.changes_title.hide()
@@ -148,12 +164,21 @@ class UpdateModpackDialog(QDialog):
         self._ticket += 1
         ticket, app, inst, rec = self._ticket, self.app, self.inst, self.rec
 
+        versions, on_cf = list(self.versions), self.on_cf
+
         def work(progress):
+            log = packupdate.changelog(versions, target, app.client) if on_cf else None
             progress(f"Downloading {target.get('version_number')}'s modpack file…")
             pack = packupdate.download_pack(app.client, target, self.cache)
-            return packupdate.plan(inst, rec, pack, app.client)
+            return packupdate.plan(inst, rec, pack, app.client), log
 
-        self.runner.run(work, on_done=lambda up: self._planned(ticket, up), on_error=self._failed,
+        def planned(result):
+            up, log = result
+            if log is not None and ticket == self._ticket:
+                self.log.setMarkdown(log)
+            self._planned(ticket, up)
+
+        self.runner.run(work, on_done=planned, on_error=self._failed,
                         progress=lambda text: ticket == self._ticket and self.status.setText(text))
 
     def _planned(self, ticket: int, up: packupdate.UpdatePlan) -> None:
@@ -234,6 +259,11 @@ class UpdateModpackDialog(QDialog):
         self.update_btn.setEnabled(True)
         self.update_btn.clicked.disconnect()
         self.update_btn.clicked.connect(self.accept)
+        if self.plan is not None and self.plan.manual:
+            from .manualdl import offer
+            self.status.setText(self.status.text() + f" {len(self.plan.manual)} file(s) must be downloaded from "
+                                "CurseForge's website: the window that opened shows which.")
+            offer(self, self.plan.manual)
 
     def _failed(self, message: str) -> None:
         self.busy = False

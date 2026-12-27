@@ -27,7 +27,7 @@ class ListOptions:
 
 
 def link(mod: LocalMod) -> str:
-    return f"https://modrinth.com/mod/{mod.project_id}" if mod.project_id else ""
+    return mod.web_page
 
 
 def _rows(mods: list[LocalMod], opts: ListOptions) -> list[LocalMod]:
