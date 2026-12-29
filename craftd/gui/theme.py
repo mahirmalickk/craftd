@@ -324,6 +324,9 @@ QCheckBox {{ spacing: 8px; }}
 #DialogTitle {{ font-size: {px('brand')}; font-weight: 700; }}
 #LoaderBadge {{ background: {p['selected']}; color: {p['accent']}; padding: 3px 10px;
                 font-size: {px('small')}; font-weight: 700; }}
+QPushButton#TextLink {{ background: transparent; border: none; border-image: none; padding: 2px 0px; min-height: 0px;
+                        font-size: {px('small')}; font-weight: 400; color: {p['muted']}; text-decoration: underline; }}
+QPushButton#TextLink:hover {{ color: {p['accent']}; }}
 QPushButton#Chip {{ padding: 3px 12px; min-height: 16px; font-size: {px('small')}; font-weight: 600;
                     color: {p['muted']}; background: transparent; }}
 QPushButton#Chip:hover {{ color: {p['text']}; background: {p['hover']}; }}

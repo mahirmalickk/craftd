@@ -2,6 +2,30 @@
 
 All notable changes to Craftd. Newest first.
 
+## [1.9.1] - 2026-12-28 · Your order
+
+### Added
+- **Move instances around.** Drag a tile between two others, like apps on a phone: a green bar shows where it goes. Folders
+  move too, and so do instances inside a folder. In Classic and Rail the sort box has **My order**, which it switches to
+  when you drag something. Right-click an empty spot → **Reset Order** undoes it all
+- **Sort the mod list** by clicking **Mod**, **Version**, **Source** or **On** at the top of it; click again to turn it
+  around. Turned-off mods come first until you choose something else. Version puts mods with an update first
+- **Ignore** on the compatibility warning: those problems don't come up again for that instance, before launch either. New
+  ones still do. **36 problems ignored** next to the number of mods shows them again
+
+### Fixed
+- **Mods for Minecraft 1.21 aren't called a problem on 1.21.1.** NeoForge and Forge load them, although the mods' own
+  files say otherwise; Craftd follows the same list of exceptions now. It also reads the rules a modpack turned off in
+  NeoForge's or Fabric's settings
+- No compatibility warning when the game already ran fine with exactly the mods that are on
+- **Dragging an instance onto a folder works.** Nothing happened before
+- With Large text, the compatibility warning was squeezed next to its buttons
+
+### Changed
+- **Less waiting with big modpacks.** Craftd remembers each mod's rules instead of reading every jar again, resource packs
+  and shaders are only read when you open their tab (in the background), and sorting, searching or moving instances
+  doesn't read the open one's mods again
+
 ## [1.9.0] - 2026-12-28 · Checks, badges and CurseForge worlds
 
 ### Added

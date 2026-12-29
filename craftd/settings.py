@@ -26,6 +26,8 @@ LAYOUT_NOTES = {
 }
 TILE_SIZES = {"small": "Small", "medium": "Medium", "large": "Large"}
 SIDE_SETTING = {"craftd": "sidebar_side", "classic": "panel_side", "rail": "rail_side"}  # each layout's own side
+MOD_SORTS = ("off", "on", "name", "name-back", "version", "version-back", "source", "source-back")
+INSTANCE_SORTS = ("name", "mine", "played", "newest", "version")
 MIN_MEMORY_MB, MAX_MEMORY_MB = 1024, 65536  # what Settings → Memory allows
 PROXY_MODES = {"system": "Use system settings", "none": "None", "http": "HTTP proxy"}
 
@@ -71,6 +73,8 @@ class Settings:
     auto_dependencies: bool = True
     hide_installed: bool = True  # in Add from Modrinth
     check_updates_on_start: bool = True  # 1.9.0: the update badges on the instances
+    mods_sort: str = "off"  # 1.9.1: the Mods list's order, one of MOD_SORTS ("off": turned-off mods first)
+    instance_sort: str = "name"  # 1.9.1: Classic's and Rail's order, one of INSTANCE_SORTS ("mine": as you dragged them)
     # Carry Over defaults
     carry_copy_local: bool = False
     carry_packs: bool = True
@@ -126,6 +130,10 @@ class Settings:
             s.rail_side = "left"
         if s.tile_size not in TILE_SIZES:
             s.tile_size = "medium"
+        if s.mods_sort not in MOD_SORTS:
+            s.mods_sort = "off"
+        if s.instance_sort not in INSTANCE_SORTS:
+            s.instance_sort = "name"
         if s.last_launcher not in ("prism", "multimc"):
             s.last_launcher = "prism"
         if s.proxy not in PROXY_MODES:

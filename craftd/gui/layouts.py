@@ -110,11 +110,12 @@ class Shell:
 
 
 def sort_box(win) -> QComboBox:
-    """Classic's and Rail's sort: name, last played, newest, Minecraft version."""
+    """Classic's and Rail's sort: name, your own order, last played, newest, Minecraft version. It's remembered."""
     box = QComboBox()
-    for key, label in (("name", "Sort: Name"), ("played", "Sort: Last played"), ("newest", "Sort: Newest"),
+    for key, label in (("name", "Sort: Name"), ("mine", "Sort: My order"), ("played", "Sort: Last played"), ("newest", "Sort: Newest"),
                        ("version", "Sort: Minecraft version")):
         box.addItem(label, key)
+    box.setCurrentIndex(max(box.findData(win.app.settings.instance_sort), 0))
     box.currentIndexChanged.connect(lambda _i: win.set_filter(sort=box.currentData()))
     return box
 
@@ -350,7 +351,7 @@ class ClassicShell(Shell):
         self.body.addWidget(panel)
         v.addLayout(self.body, 1)
         win.stack = None
-        win.sort_key = "name"
+        win.sort_key = win.app.settings.instance_sort
         return root
 
     def _panel_width(self) -> None:
@@ -575,7 +576,7 @@ class RailShell(Shell):
         self.main = main
         self.row.addWidget(rail)
         self.row.addWidget(main, 1)
-        win.sort_key = "name"
+        win.sort_key = win.app.settings.instance_sort
         self.retheme()
         self.settings_changed()
         self.show_page("instances")

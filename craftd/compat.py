@@ -30,6 +30,15 @@ ALL_LOADER_IDS = set().union(*LOADER_IDS.values())
 LOADER_NAMES = {"fabricloader": "Fabric Loader", "fabric-loader": "Fabric Loader", "quilt_loader": "Quilt Loader",
                 "quilt-loader": "Quilt Loader", "neoforge": "NeoForge", "forge": "Forge", "minecraft": "Minecraft"}
 ALIASES = {"fabric": "fabric-api"}  # old id for Fabric API
+# Some versions also take mods made for the one just before, though the mods say otherwise. NeoForge and Forge have this
+# list themselves (VersionSupportMatrix in their source), so a rule only counts when neither version fits it.
+ALSO_COUNTS_AS = {
+    ("neoforge", "1.21.1"): {"minecraft": "1.21", "neoforge": "21.0.166"},
+    ("neoforge", "1.21.8"): {"minecraft": "1.21.7", "neoforge": "21.7.26-beta"},
+    ("forge", "1.21.1"): {"minecraft": "1.21", "forge": "51.0.33"},
+    ("forge", "1.20.1"): {"forge": "47.1.79"},
+    ("forge", "1.19.2"): {"minecraft": "1.19.1", "forge": "42.0.9"},
+}
 SKIP_IDS = {"java", "mixinextras", "mixinextras.neoforge", "javafml", "lowcodefml"}
 
 
@@ -303,7 +312,9 @@ def _read_zip(zf: zipfile.ZipFile, file: str, loader: str, nested: bool, depth: 
                 metas = _quilt(json.loads(raw, strict=False), file, nested)
             else:
                 plat = "neoforge" if "neoforge" in entry else ("neoforge" if loader == "neoforge" else "forge")
-                metas = _toml(tomllib.loads(raw), file, nested, plat, _manifest_version(zf))
+                # the manifest can be long (signed jars list every file), and few mods.toml files need it
+                version = _manifest_version(zf) if "${" in raw else None
+                metas = _toml(tomllib.loads(raw), file, nested, plat, version)
         except (ValueError, tomllib.TOMLDecodeError, KeyError):
             metas = []
         break
@@ -337,15 +348,30 @@ def _read_old(zf: zipfile.ZipFile, file: str) -> list[ModMeta]:
             for m in (mods if isinstance(mods, list) else []) if isinstance(m, dict) and m.get("modid")]
 
 
+_READ: dict[tuple, tuple] = {}  # 1.9.1: (jar, loader, old Forge?) -> (size, modified, its mods), while Craftd is open
+MOST_REMEMBERED = 5_000
+
+
 def read_mods(path: Path, loader: str, game_version: str = "") -> list[ModMeta]:
-    """All mods inside one jar (including bundled ones), read the way the instance's loader does."""
+    """All mods inside one jar (including bundled ones), read the way the instance's loader does. A jar that hasn't
+    changed since the last time isn't opened again."""
+    from .mods import settled
+    old = old_forge(loader, game_version)
+    key = (str(path), loader, old)
     try:
+        st = path.stat()
+        known = _READ.get(key)
+        if known and known[:2] == (st.st_size, st.st_mtime_ns):
+            return list(known[2])
         with zipfile.ZipFile(path) as zf:
-            if old_forge(loader, game_version):
-                return _read_old(zf, path.name)
-            return _read_zip(zf, path.name, loader, False, 0)
+            metas = _read_old(zf, path.name) if old else _read_zip(zf, path.name, loader, False, 0)
     except (zipfile.BadZipFile, OSError):
         return []
+    if settled(st):
+        if len(_READ) >= MOST_REMEMBERED:
+            _READ.clear()
+        _READ[key] = (st.st_size, st.st_mtime_ns, metas)
+    return list(metas)
 
 
 # ---- checking ------------------------------------------------------------------------------
@@ -377,10 +403,13 @@ def _loader_of(mod_id: str) -> str | None:
 
 
 def check(metas: list[ModMeta], game_version: str, loader: str, loader_version: str | None,
-          loader_label: str, known_loaded: dict[str, str] | None = None) -> list[Issue]:
+          loader_label: str, known_loaded: dict[str, str] | None = None,
+          overrides: dict[str, set[tuple[str, str]]] | None = None) -> list[Issue]:
     """known_loaded: mod id -> version seen in the last successful game start (a safety net
-    for mods bundled in ways Craftd can't see)."""
+    for mods bundled in ways Craftd can't see). overrides: rules the modpack turned off (see loader_overrides)."""
     env = environment(game_version, loader, loader_version)
+    also = ALSO_COUNTS_AS.get((loader, game_version), {})
+    overrides = overrides or {}
     installed: dict[str, ModMeta] = {}
     for mid, ver in (known_loaded or {}).items():
         installed.setdefault(mid, ModMeta(mod_id=mid, name=mid, version=ver, file="", platform=loader, nested=True))
@@ -406,12 +435,16 @@ def check(metas: list[ModMeta], game_version: str, loader: str, loader_version: 
             did = ALIASES.get(dep.mod_id, dep.mod_id)
             if did in SKIP_IDS or not did:
                 continue
+            off = overrides.get(meta.mod_id)
+            if off and off & {(dep.kind, dep.mod_id), (dep.kind, "*"), ("*", dep.mod_id)}:
+                continue
             if did in env:  # Minecraft or the loader itself
                 have = env[did]
                 label = "Minecraft" if did == "minecraft" else loader_label
                 if have is None:
                     continue
-                if dep.kind in ("required", "optional") and not dep.pred.matches(have):
+                if dep.kind in ("required", "optional") and not dep.pred.matches(have) \
+                        and not (did in also and dep.pred.matches(also[did])):
                     fix = (f"Install a build of {meta.name} made for Minecraft {game_version}." if did == "minecraft" else
                            f"Use a different build of {meta.name}, or change the {label} version in Edit Instance "
                            f"(right-click the instance).")
@@ -450,7 +483,8 @@ def check(metas: list[ModMeta], game_version: str, loader: str, loader_version: 
 
 
 def check_files(files: list[Path], game_version: str, loader: str, loader_version: str | None,
-                loader_label: str, known_loaded: dict[str, str] | None = None) -> list[Issue]:
+                loader_label: str, known_loaded: dict[str, str] | None = None,
+                overrides: dict[str, set[tuple[str, str]]] | None = None) -> list[Issue]:
     metas: list[ModMeta] = []
     for f in files:
         try:
@@ -458,7 +492,30 @@ def check_files(files: list[Path], game_version: str, loader: str, loader_versio
         except Exception:  # one jar with odd metadata must never stop the check for the other 400
             import logging
             logging.getLogger("craftd").warning("Couldn't read the mod info in %s", f.name, exc_info=True)
-    return check(metas, game_version, loader, loader_version, loader_label, known_loaded)
+    return check(metas, game_version, loader, loader_version, loader_label, known_loaded, overrides)
+
+
+def loader_overrides(game_dir: Path, loader: str) -> dict[str, set[tuple[str, str]]]:
+    """Rules a modpack's author turned off in the loader's own settings: {mod id: {(kind, other mod's id)}}, "*" for any.
+    NeoForge: config/fml.toml, dependencyOverrides.mod = ["-other"]. Fabric: config/fabric_loader_dependencies.json."""
+    out: dict[str, set[tuple[str, str]]] = {}
+    try:
+        if loader == "neoforge":
+            data = tomllib.loads((game_dir / "config" / "fml.toml").read_text(encoding="utf-8"))
+            for mod, changes in (data.get("dependencyOverrides") or {}).items():
+                for c in [changes] if isinstance(changes, str) else changes:
+                    if isinstance(c, str) and c.startswith("-"):
+                        out.setdefault(mod, set()).add(("*", c[1:]))
+        elif loader == "fabric":
+            data = json.loads((game_dir / "config" / "fabric_loader_dependencies.json").read_text(encoding="utf-8"))
+            for mod, changes in (data.get("overrides") or {}).items():
+                for key, mods in changes.items():
+                    kind = {"depends": "required", "breaks": "breaks", "conflicts": "conflicts"}.get(key.lstrip("+-"))
+                    if kind and not key.startswith("+"):  # "-depends" takes out the ones it lists, "depends" replaces all
+                        out.setdefault(mod, set()).update((kind, m) for m in (mods if key.startswith("-") else ["*"]))
+    except (OSError, ValueError, AttributeError, TypeError):  # there usually isn't one
+        return {}
+    return out
 
 
 def loaded_in_last_good_start(log: Path) -> dict[str, str]:

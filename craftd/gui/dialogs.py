@@ -1222,15 +1222,17 @@ class SettingsDialog(QDialog):
 class IssuesDialog(QDialog):
     """The compatibility check's findings, with what to do about each."""
 
-    def __init__(self, issues, inst: Instance, parent=None):
+    def __init__(self, issues, inst: Instance, parent=None, action: str = "", note: str = ""):
+        """action: a second button ("Ignore All"); acted says whether it was clicked."""
         super().__init__(parent)
         from html import escape
+        self.acted = False
 
         from PySide6.QtWidgets import QTextBrowser
         self.setWindowTitle(f"Compatibility check: {inst.name}")
         self.resize(640, 480)
         head = _muted(f"Checked against Minecraft {inst.game_version} and {inst.loader_text}, using the rules each "
-                      "mod declares in its own files.")
+                      "mod declares in its own files." + (f" {note}" if note else ""))
         body = QTextBrowser()
         body.setOpenExternalLinks(False)
         rows = []
@@ -1244,7 +1246,18 @@ class IssuesDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(head)
         layout.addWidget(body, 1)
-        layout.addWidget(close, 0, Qt.AlignmentFlag.AlignRight)
+        row = QHBoxLayout()
+        self.action_btn = QPushButton(action)
+        self.action_btn.setVisible(bool(action))
+        self.action_btn.clicked.connect(self._act)
+        row.addWidget(self.action_btn)
+        row.addStretch(1)
+        row.addWidget(close)
+        layout.addLayout(row)
+
+    def _act(self) -> None:
+        self.acted = True
+        self.accept()
 
 
 

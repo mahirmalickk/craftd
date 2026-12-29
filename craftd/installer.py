@@ -288,7 +288,8 @@ class Installer:
         """Problems between the instance's mods, Minecraft and the loader (enabled mods only)."""
         files = [m.path for m in (mods if mods is not None else self.scanner.scan(inst)) if m.enabled]
         known = compat.loaded_in_last_good_start(inst.game_dir / "logs" / "latest.log")
-        issues = compat.check_files(files, inst.game_version, inst.loader, inst.loader_version, inst.loader_label, known)
+        issues = compat.check_files(files, inst.game_version, inst.loader, inst.loader_version, inst.loader_label, known,
+                                    compat.loader_overrides(inst.game_dir, inst.loader))
         # A required mod that the last successful start loaded can't really be missing
         return [i for i in issues if not (i.message.startswith("Needs “") and i.message.split("”")[0][7:] in known)]
 

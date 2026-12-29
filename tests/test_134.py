@@ -213,6 +213,8 @@ def packs(app):
     win.show()
     win.refresh_instances(select_id=inst.id)
     settle(win)
+    win.tabs.setCurrentWidget(win.packs_tab)  # packs are listed when the tab is opened (1.9.1)
+    settle(win)
     return win, inst
 
 
@@ -236,6 +238,7 @@ def test_pack_list_has_checkboxes_and_trash(packs, monkeypatch):
     click(t, 1, 4)  # Faithful's trash can
     assert asked == ["Delete Faithful from P?"]
     assert sorted(p.name for p in (inst.game_dir / "resourcepacks").iterdir()) == ["Bare Bones.zip", "Stay True.zip"]
+    settle(win)
     win.packs_tab.grab()
 
 
@@ -249,6 +252,7 @@ def test_pack_selection_bar(packs, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
     sec.sel_remove_btn.click()
     assert [p.name for p in (inst.game_dir / "resourcepacks").iterdir()] == ["Faithful.zip"]
+    settle(win)
     assert sec.top.currentIndex() == 0 and not sec.table.checked
 
 

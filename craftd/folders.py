@@ -36,11 +36,12 @@ class FolderStore:
         self.icons_dir = home / "icons"
         self.folders: list[Folder] = []
         self.instance_icons: dict[str, str] = {}  # instance id → file name in the icons folder
+        self.order: list[str] = []  # 1.9.1: the main grid as you dragged it: instance ids, and "folder:<id>"
         self.load()
 
     # ---- file --------------------------------------------------------------------------------------
     def load(self) -> None:
-        self.folders, self.instance_icons = [], {}
+        self.folders, self.instance_icons, self.order = [], {}, []
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -56,12 +57,15 @@ class FolderStore:
             seen.update(ids)
             self.folders.append(Folder(str(raw["id"]), str(raw.get("name") or "Folder"), str(raw.get("icon") or ""),
                                        ids))
+        order = data.get("order")
+        self.order = list(dict.fromkeys(k for k in order if isinstance(k, str))) if isinstance(order, list) else []
         icons = data.get("instance_icons", {})
         self.instance_icons = {k: v for k, v in icons.items() if isinstance(k, str) and isinstance(v, str)} \
             if isinstance(icons, dict) else {}
 
     def save(self) -> None:
-        data = {"format": 1, "folders": [vars(f) for f in self.folders], "instance_icons": self.instance_icons}
+        data = {"format": 1, "folders": [vars(f) for f in self.folders], "instance_icons": self.instance_icons,
+                "order": self.order}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(self.path.name + ".craftd-tmp")
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -95,6 +99,7 @@ class FolderStore:
         if folder:
             self._drop_icon(folder.icon)
             self.folders.remove(folder)
+            self.order = [k for k in self.order if k != self.key("folder", folder_id)]
             self.save()
 
     def move(self, instance_id: str, folder_id: str | None) -> None:
@@ -107,6 +112,33 @@ class FolderStore:
             target.instances.append(instance_id)
         self.save()
 
+    # ---- your own order (1.9.1) ----------------------------------------------------------------------
+    @staticmethod
+    def key(kind: str, ident: str) -> str:
+        return f"folder:{ident}" if kind == "folder" else ident
+
+    def arranged(self, entries: list[tuple]) -> list[tuple]:
+        """The main grid's (kind, instance or folder) entries the way you dragged them; new ones go last, as listed."""
+        if not self.order:
+            return entries
+        place = {k: n for n, k in enumerate(self.order)}
+        return sorted(entries, key=lambda e: place.get(self.key(e[0], e[1].id), len(place)))
+
+    def arrange(self, entries: list[tuple], folder_id: str | None = None) -> None:
+        """Keep this order: of the main grid, or of the instances in a folder."""
+        folder = self.get(folder_id) if folder_id else None
+        if folder:
+            ids = [e[1].id for e in entries if e[0] == "instance"]
+            folder.instances = ids + [i for i in folder.instances if i not in ids]
+        else:
+            keys = [self.key(e[0], e[1].id) for e in entries]
+            self.order = keys + [k for k in self.order if k not in keys]  # some are in folders now: kept for later
+        self.save()
+
+    def reset_order(self) -> None:
+        self.order = []
+        self.save()
+
     def forget_instance(self, instance_id: str) -> None:
         """An instance was deleted or unlinked: drop it from folders and its custom icon."""
         changed = False
@@ -114,6 +146,9 @@ class FolderStore:
             if instance_id in f.instances:
                 f.instances.remove(instance_id)
                 changed = True
+        if instance_id in self.order:
+            self.order.remove(instance_id)
+            changed = True
         if instance_id in self.instance_icons:
             self._drop_icon(self.instance_icons.pop(instance_id))
             changed = True
@@ -124,6 +159,7 @@ class FolderStore:
         """An instance got a new id (e.g. moved from Craftd into Prism): keep its folder and icon."""
         for f in self.folders:
             f.instances = [new_id if i == old_id else i for i in f.instances]
+        self.order = [new_id if i == old_id else i for i in self.order]
         if old_id in self.instance_icons:
             self.instance_icons[new_id] = self.instance_icons.pop(old_id)
         self.save()

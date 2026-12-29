@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPixmap
+from PySide6.QtCore import QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QDrag, QFont, QFontMetrics, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QAbstractItemView, QListView, QListWidget, QStyle, QStyledItemDelegate
 
 from . import frames, theme
@@ -226,6 +226,8 @@ class TileDelegate(QStyledItemDelegate):
     def paint(self, painter: QPainter, option, index) -> None:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.parent().is_dragged(painter, index.row()):
+            painter.setOpacity(0.35)
         r = option.rect.adjusted(2, 2, -2, -2)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
@@ -289,6 +291,8 @@ class CardDelegate(QStyledItemDelegate):
     def paint(self, painter: QPainter, option, index) -> None:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.parent().is_dragged(painter, index.row()):
+            painter.setOpacity(0.35)
         r = self.card_rect(option.rect)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
@@ -358,8 +362,9 @@ TILE_ICON = {"small": 32, "medium": 48, "large": 64}
 
 class InstanceGrid(QListWidget):
     """Instances and folders as tiles that wrap to the sidebar's width (3 to a row, 2 when it's narrow).
-    Drag an instance onto a folder to put it there."""
+    Drag a tile between two others to move it there (1.9.1), or an instance onto a folder to put it in."""
 
+    moved = Signal(int, int)  # a tile was dragged: from this row, to before that row (the count: to the end)
     dropped_on_folder = Signal(str, str)  # instance id, folder id
     layout_changed = Signal()  # tile size changed: icons need redrawing at the new size
     play_clicked = Signal(str)  # cards: the ▶ / ⏹ button on an instance's card
@@ -385,6 +390,13 @@ class InstanceGrid(QListWidget):
         self.setAcceptDrops(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
         self.setDefaultDropAction(Qt.DropAction.CopyAction)  # never let Qt remove the dragged tile
+        self.viewport().setAcceptDrops(True)  # setMovement(Static) turned this off, so no drop ever arrived
+        self.can_arrange = True  # off while searching: only some of the instances are showing
+        self.dragged_row = -1  # the tile being dragged, drawn faint
+        self._drop: tuple[str, int] | None = None  # where it would go now: ("into", row) or ("before", row)
+        self._drag_y = 0
+        self._scroller = QTimer(self, interval=30)  # holding a tile at the top or bottom edge scrolls
+        self._scroller.timeout.connect(self._scroll_while_dragging)
         self.icon_size = 48
         self._fit()
 
@@ -467,36 +479,145 @@ class InstanceGrid(QListWidget):
             return
         super().mousePressEvent(event)
 
-    # ---- drag an instance onto a folder ------------------------------------------------------------
-    def _drop_target(self, event):
-        if event.source() is not self:
+    def is_dragged(self, painter: QPainter, row: int) -> bool:
+        """Draw this tile faint: it's being dragged (but not in the picture under the mouse)."""
+        return row == self.dragged_row and painter.device() is self.viewport()
+
+    # ---- dragging tiles --------------------------------------------------------------------------------
+    def _kind(self, row: int) -> str:
+        item = self.item(row)
+        return (item.data(ENTRY_ROLE) or ("", ""))[0] if item else ""
+
+    def _one_column(self) -> bool:
+        return self.viewport().width() < 2 * self.gridSize().width()
+
+    def _place(self, pos) -> tuple[str, int] | None:
+        """Where a tile dropped at pos goes: into a folder (its middle), or before a row (the side of a tile that's
+        nearer; in a single column, above or below). None: it would stay where it is."""
+        source = self.dragged_row
+        if source < 0 or not self.count():
             return None
-        target = self.itemAt(event.position().toPoint())
-        dragged = self.currentItem()
-        if not target or not dragged or target is dragged:
+        row = self.indexAt(pos).row()
+        if row < 0:  # past a row's last tile, or under everything
+            rects = [(n, self.visualItemRect(self.item(n))) for n in range(self.count())]
+            line = [n for n, r in rects if r.top() <= pos.y() <= r.bottom()]
+            before = line[-1] + 1 if line else self.count() if pos.y() > rects[-1][1].bottom() else 0
+        else:
+            r = self.visualItemRect(self.item(row))
+            part = (pos.y() - r.top()) / max(r.height(), 1) if self._one_column() else (pos.x() - r.left()) / max(r.width(), 1)
+            if self._kind(row) == "folder" and self._kind(source) == "instance" and \
+                    (0.25 <= part <= 0.75 or not self.can_arrange):
+                return "into", row
+            before = row + (part > 0.5)
+        if not self.can_arrange or before in (source, source + 1):
             return None
-        if (target.data(ENTRY_ROLE) or ("", ""))[0] != "folder" or (dragged.data(ENTRY_ROLE) or ("", ""))[0] != "instance":
-            return None
-        return dragged.data(ENTRY_ROLE)[1], target.data(ENTRY_ROLE)[1]
+        return "before", before
+
+    def startDrag(self, actions) -> None:  # noqa: N802
+        """Qt's own version keeps Python's other threads waiting until the mouse is let go, which would pause a
+        download; QDrag.exec() doesn't."""
+        row = self.currentRow()
+        if row < 0:
+            return
+        rect = self.visualItemRect(self.item(row))
+        drag = QDrag(self)
+        drag.setMimeData(self.mimeData([self.item(row)]))
+        solid = self.viewport().grab(rect)
+        seen = QPixmap(solid.size())  # see-through, so it doesn't hide the green bar under it
+        seen.setDevicePixelRatio(solid.devicePixelRatio())
+        seen.fill(Qt.GlobalColor.transparent)
+        p = QPainter(seen)
+        p.setOpacity(0.6)
+        p.drawPixmap(0, 0, solid)
+        p.end()
+        drag.setPixmap(seen)
+        drag.setHotSpot(self.viewport().mapFromGlobal(QCursor.pos()) - rect.topLeft())
+        self.dragged_row = row  # after the picture, which shouldn't be faint
+        self.viewport().update()
+        try:
+            drag.exec(Qt.DropAction.CopyAction)
+        finally:
+            self._stop_dragging()
+
+    def _stop_dragging(self) -> None:
+        self.dragged_row = -1
+        self._show_drop(None)
+        self._scroller.stop()
+
+    def _show_drop(self, drop: tuple[str, int] | None) -> None:
+        if drop != self._drop:
+            self._drop = drop
+        self.viewport().update()
+
+    def _scroll_while_dragging(self) -> None:
+        edge, h = 32, self.viewport().height()
+        step = -10 if self._drag_y < edge else 10 if self._drag_y > h - edge else 0
+        if step:
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value() + step)
 
     def dragEnterEvent(self, event) -> None:
         if event.source() is self:
             event.acceptProposedAction()
+            self._scroller.start()
         else:
             event.ignore()
 
     def dragMoveEvent(self, event) -> None:
-        if self._drop_target(event):
-            event.setDropAction(Qt.DropAction.CopyAction)
-            event.accept()
-        else:
+        if event.source() is not self:
             event.ignore()
+            return
+        pos = event.position().toPoint()
+        self._drag_y = pos.y()
+        self._show_drop(self._place(pos))
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()  # everywhere, so the "not here" cursor doesn't flicker between two tiles
+
+    def dragLeaveEvent(self, event) -> None:
+        self._show_drop(None)
+        self._scroller.stop()
+        event.accept()
 
     def dropEvent(self, event) -> None:
-        target = self._drop_target(event)
-        if target:
-            event.setDropAction(Qt.DropAction.CopyAction)
-            event.accept()
-            self.dropped_on_folder.emit(*target)
-        else:
+        if event.source() is not self:
             event.ignore()
+            return
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        source, drop = self.dragged_row, self._place(event.position().toPoint())
+        entries = [self.item(n).data(ENTRY_ROLE) for n in range(self.count())]
+        self._stop_dragging()
+        if drop is None:
+            return
+        what, row = drop  # after this event: whoever listens rebuilds the list, and Qt is still using it here
+        if what == "into":
+            QTimer.singleShot(0, lambda: self.dropped_on_folder.emit(entries[source][1], entries[row][1]))
+        else:
+            QTimer.singleShot(0, lambda: self.moved.emit(source, row))
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if self._drop is None:
+            return
+        what, row = self._drop
+        p = QPainter(self.viewport())
+        if what == "into":
+            r = self.visualItemRect(self.item(row)).adjusted(2, 2, -2, -2)
+            for n in range(3):
+                p.setPen(QColor(theme.color("accent")))
+                p.drawRect(r.adjusted(n, n, -n - 1, -n - 1))
+            p.end()
+            return
+        # a green bar in the gap where it goes: before `row`, or after the tile before it when that ends a line
+        after = row >= self.count() or (row > 0 and not self._one_column() and
+                                        self.visualItemRect(self.item(row)).top() > self.visualItemRect(self.item(row - 1)).top()
+                                        and self._drag_y < self.visualItemRect(self.item(row)).top())
+        r = self.visualItemRect(self.item(row - 1 if after else row))
+        if self._one_column():
+            y = min(max(r.bottom() if after else r.top(), 3), self.viewport().height() - 4)
+            bar = QRect(r.left() + 8, y - 2, r.width() - 16, 5)
+        else:
+            x = min(max(r.right() if after else r.left(), 3), self.viewport().width() - 4)
+            bar = QRect(x - 2, r.top() + 6, 5, r.height() - 12)
+        p.fillRect(bar.adjusted(-1, -1, 1, 1), QColor("#000000"))
+        p.fillRect(bar, QColor("#5cb85c"))
+        p.end()

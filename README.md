@@ -49,7 +49,7 @@ py -m venv .venv
 ```
 ✅ *Checkpoint:* ends with `Successfully installed ...`, no red `ERROR`.
 
-**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `701 passed, 4 skipped` on Windows (four
+**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `734 passed, 4 skipped` on Windows (four
 Discord tests only run on macOS and Linux). The tests never use the real
 CurseForge, even when you have a key.
 
@@ -116,7 +116,7 @@ pip install -r requirements.txt
 ```bash
 pytest -q
 ```
-✅ *Checkpoint:* `701 passed, 4 skipped` on Windows. The tests use a fake Modrinth, Mojang and Microsoft/Xbox/Minecraft servers, so they don't need internet.
+✅ *Checkpoint:* `734 passed, 4 skipped` on Windows. The tests use a fake Modrinth, Mojang and Microsoft/Xbox/Minecraft servers, so they don't need internet.
 
 **5. Start Craftd**
 ```bash
@@ -226,6 +226,9 @@ CurseForge by its fingerprint, so **Check for Updates**, **Change Version** and 
 **Mods from anywhere else:** click **Add File…**, or drag `.jar` files onto the mod list.
 
 **The mod list:**
+- **Sorting:** click **Mod**, **Version**, **Source** or **On** at the top of the list, and again to turn it around.
+  Turned-off mods come first until you choose something else; **Version** puts mods with an update first. A mod you just
+  turned on or off keeps its place until the list is opened again, so rows don't jump under your mouse.
 - **The switch** on each row turns a mod on or off (it renames the jar to `.jar.disabled`, like Prism and MultiMC).
 - **The trash can** on each row deletes that mod (Craftd asks first).
 - **Select mods** with the checkboxes, or click anywhere on a row; **Shift-click** selects a range, the box in the
@@ -298,8 +301,11 @@ Minecraft version, loader and launcher.
   **Settings → Appearance → Sidebar** does the same.
 
 - **Folders:** right-click an empty spot → **New Folder…**, or right-click an instance → **Move to Folder**. You can
-  also drag an instance onto a folder. Click a folder to open it and **←** to go back. Folders only tidy Craftd's
+  also drag an instance onto the middle of a folder. Click a folder to open it and **←** to go back. Folders only tidy Craftd's
   grid: no files move, and Prism's own groups aren't touched. **Delete Folder…** puts the instances back.
+- **Your own order:** drag an instance or folder between two others. A green bar shows where it goes. It works inside
+  folders too, but not while searching. Pinned instances stay at the top. In Classic and Rail this switches the sort box
+  to **Sort: My order**. To undo it, right-click an empty spot → **Reset Order**.
 - **Icons:** right-click an instance or folder → **Change Icon…** and pick a picture (PNG, JPG, GIF, BMP, ICO or
   WebP). Small pixel art (64 px or less) is scaled up with sharp pixels. Linked instances use their Prism/MultiMC
   icon when it's a custom picture; the rest get a pixel grass block.
@@ -605,6 +611,11 @@ whole-number sizes so every pixel stays sharp. After editing the logo, rebuild t
   (`fabric.mod.json`, `quilt.mod.json`, `neoforge.mods.toml`, `mods.toml`, including mods bundled inside other mods):
   required mods, Minecraft and loader version ranges, and versions it breaks with. Problems show as a yellow bar
   (**Show Problems** lists each one with what to do), and the affected mods are marked ⚠ in red.
+  Craftd makes the same exceptions as the loaders (NeoForge runs 1.21 mods on 1.21.1) and follows the rules a modpack
+  turned off in `config/fml.toml` or `config/fabric_loader_dependencies.json`. There's no warning when the game already
+  ran fine with exactly these mods.
+- **Ignore:** if the problems don't matter, click **Ignore** on the yellow bar. They don't come up again for that instance,
+  before launch either, but new ones do. Click **… problems ignored** at the top right to see them or to stop ignoring.
 - **Picks a build that fits:** when Craftd downloads a mod whose file says it won't run on your loader version, it
   tries other builds of the same mod (stable first) and installs one that fits, then tells you which it picked.
 - **Crash Help (Logs tab):** reads the newest crash report (or `latest.log` when Fabric/NeoForge refused to start) and explains
@@ -694,7 +705,7 @@ craftd/
                   checkboxes and radio buttons (their pictures and the text boxes' are in assets/ui, drawn by
                   tools/make_field_art.py); setup.py the first-start setup and reveal.py its animation;
                   guide.py the guide; cover.py what both of them are built on
-tests/            Fake Modrinth + fake sign-in servers + 705 tests (engine and GUI)
+tests/            Fake Modrinth + fake sign-in servers + 738 tests (engine and GUI)
 ```
 Craftd's data (instances list, settings, cache, waitlists) lives in `%APPDATA%\Craftd` on Windows and
 `~/Library/Application Support/Craftd` on macOS. Set `CRAFTD_HOME` to use a different folder.

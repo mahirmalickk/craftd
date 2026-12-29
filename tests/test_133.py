@@ -78,7 +78,7 @@ def key(table, k, modifiers=Qt.KeyboardModifier.NoModifier):
 def test_columns_and_cells(three):
     win, inst = three
     t = win.mods_tab.table
-    assert [t.horizontalHeaderItem(c).text() for c in range(t.columnCount())] == ["", "Mod", "Version", "Source", "", ""]
+    assert [t.horizontalHeaderItem(c).text() for c in range(t.columnCount())] == ["", "Mod", "Version", "Source", "On", ""]
     assert [t.item(r, NAME).text() for r in range(3)] == ["Fabric API", "Lithium", "Sodium"]
     assert t.item(2, VERSION).text() == "0.7.2+26.3" and t.item(2, VERSION).data(FILE_ROLE) == "sodium-0.7.2+26.3.jar"
     assert t.item(2, TRASH).toolTip() == "Delete Sodium" and t.item(2, SWITCH).toolTip() == "Turn off"

@@ -87,16 +87,40 @@ class LaunchChecks:
         self.known: dict[str, dict] = {k: v for k, v in data.items() if isinstance(v, dict)} \
             if isinstance(data, dict) else {}
 
+    # ---- problems you said don't matter (1.9.1)
+    @staticmethod
+    def _key(issue) -> str:
+        return f"{issue.mod}: {issue.message}"  # not the file: it's the same problem after an update of the mod
+
+    def split(self, inst: Instance, issues: list) -> tuple[list, list]:
+        """(the problems to show, the ones to ignore)."""
+        ignored = set(self.known.get(inst.id, {}).get("ignored") or [])
+        return [i for i in issues if self._key(i) not in ignored], [i for i in issues if self._key(i) in ignored]
+
+    def ignore(self, inst: Instance, issues: list) -> None:
+        """Don't bring these up again for this instance (a new one still shows). An empty list: ignore nothing."""
+        known = self.known.setdefault(inst.id, {})
+        known["ignored"] = sorted({*known.get("ignored", []), *map(self._key, issues)}) if issues else []
+        self._save()
+
+    def ran_fine(self, inst: Instance) -> bool:
+        """The game has run without crashing with exactly the mods that are on now."""
+        return bool(inst.mods_dir.is_dir() and self.known.get(inst.id, {}).get("good") == state_of(inst))
+
     def needed(self, inst: Instance) -> bool:
         if inst.loader == "vanilla" or not inst.mods_dir.is_dir():
             return False
-        return state_of(inst) not in self.known.get(inst.id, {}).values()
+        known = self.known.get(inst.id, {})
+        return state_of(inst) not in (known.get("good"), known.get("anyway"))
 
     def remember(self, inst: Instance, what: str, state: str | None = None) -> None:
         """what: "good" (the game ran fine) or "anyway" (you launched it knowing the problems)."""
         if inst.loader == "vanilla":
             return
         self.known.setdefault(inst.id, {})[what] = state or state_of(inst)
+        self._save()
+
+    def _save(self) -> None:
         try:
             tmp = self.path.with_name(self.path.name + ".tmp")
             tmp.write_text(json.dumps(self.known), encoding="utf-8")
@@ -244,7 +268,7 @@ def look(app, inst: Instance, progress: Progress = lambda _m: None, turned_off: 
     alone isn't worth interrupting a launch for."""
     progress("Checking your mods…")
     mods = app.scanner.scan(inst)
-    issues = app.installer.check_instance(inst, mods)
+    issues, _ignored = app.launch_checks.split(inst, app.installer.check_instance(inst, mods))
     if not any(i.severity == "error" for i in issues):
         return []
     progress("Looking for fixes…")

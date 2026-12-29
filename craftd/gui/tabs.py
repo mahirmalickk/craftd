@@ -21,7 +21,7 @@ from ..extras import human_size
 from ..sync import STATUS_LABELS, Candidate, Status
 from .browser import BrowseModsDialog
 from . import pixelart, theme
-from .modlist import FILE_ROLE, NAME, SOURCE, UPDATE_ROLE, VERSION, ModList
+from .modlist import FILE_ROLE, NAME, SORTS, SOURCE, SWITCH, UPDATE_ROLE, VERSION, ModList
 from .widgets import SwapRow, fills_table, flow_row
 from .workers import Runner
 
@@ -136,9 +136,12 @@ class ModsTab(QWidget):
         self.mods: list[LocalMod] = []
         self.updates: dict[str, dict] = {}
         self._scanning = self._scan_again = False
+        self._hold = False  # a mod was just turned on or off: rows stay where they are, so nothing jumps
 
         self.table = ModList()
         self.table.toggled.connect(self._toggled)
+        self.table.set_sort(*SORTS[app.settings.mods_sort])
+        self.table.sort_changed.connect(self._sort_changed)
         self.table.remove_requested.connect(self.remove_mods)
         self.table.checks_changed.connect(self._update_selection_bar)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -162,7 +165,7 @@ class ModsTab(QWidget):
         self.update_btn.clicked.connect(self._update_all)
         self.update_btn.hide()
         self.refresh_btn = QPushButton("Refresh")
-        self.refresh_btn.clicked.connect(self.reload)
+        self.refresh_btn.clicked.connect(self._refresh)
         self.export_btn = QPushButton("Export List…")
         self.export_btn.setToolTip("The mod list as text, Markdown, HTML or CSV, to paste or save")
         self.export_btn.clicked.connect(self.export_list)
@@ -174,7 +177,18 @@ class ModsTab(QWidget):
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.addWidget(flow_row(self.add_btn, self.file_btn, self.check_btn, self.update_btn, self.refresh_btn,
                                    self.export_btn), 1)
-        buttons.addWidget(self.count, 0, Qt.AlignmentFlag.AlignTop)
+        self.quiet_btn = QPushButton()  # "36 problems ignored": see them, or stop ignoring them
+        self.quiet_btn.setFlat(True)  # no stone behind it
+        self.quiet_btn.setObjectName("TextLink")
+        self.quiet_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.quiet_btn.clicked.connect(self._show_quiet)
+        self.quiet_btn.hide()
+        counts = QVBoxLayout()
+        counts.setSpacing(0)
+        counts.addWidget(self.count, 0, Qt.AlignmentFlag.AlignRight)
+        counts.addWidget(self.quiet_btn, 0, Qt.AlignmentFlag.AlignRight)
+        buttons.addLayout(counts)
+        buttons.setAlignment(counts, Qt.AlignmentFlag.AlignTop)
 
         # While mods are checked, the buttons give way to what you can do with them (same spot: nothing jumps)
         self.selection_bar = QFrame()
@@ -204,17 +218,26 @@ class ModsTab(QWidget):
         self.top.addWidget(buttons_page)
         self.top.addWidget(self.selection_bar)
 
-        self.issues: list = []
+        self.issues: list = []  # to warn about
+        self.quiet: list = []  # ones you ignored, or that the game ran fine with (1.9.1)
+        self.ran_fine = False
         self.problems = QFrame()
         self.problems.setObjectName("WarnBanner")
         self.problems_label = QLabel()
         self.problems_label.setWordWrap(True)
         self.problems_btn = QPushButton("Show Problems")
         self.problems_btn.clicked.connect(self._show_problems)
-        pl = QHBoxLayout(self.problems)
+        self.ignore_btn = QPushButton("Ignore")
+        self.ignore_btn.setToolTip("Stop warning about these problems in this instance. New ones still show up.")
+        self.ignore_btn.clicked.connect(self.ignore_problems)
+        pl = QVBoxLayout(self.problems)  # the buttons go under the text: beside it, Large text gets squeezed
         pl.setContentsMargins(10, 6, 10, 6)
-        pl.addWidget(self.problems_label, 1)
-        pl.addWidget(self.problems_btn)
+        pl.addWidget(self.problems_label)
+        under = QHBoxLayout()
+        under.addWidget(self.problems_btn)
+        under.addWidget(self.ignore_btn)
+        under.addStretch(1)
+        pl.addLayout(under)
         self.problems.hide()
 
         layout = QVBoxLayout(self)
@@ -225,8 +248,10 @@ class ModsTab(QWidget):
 
     def set_instance(self, inst: Instance | None) -> None:
         self.inst = inst
-        self.issues = []
+        self._hold = False
+        self.issues, self.quiet = [], []
         self.problems.hide()
+        self.quiet_btn.hide()
         self.updates = self.app.updates.mods(inst.id) if inst else {}  # found in the background (1.9.0)
         self.update_btn.hide()
         self.table.clear_checks()
@@ -260,7 +285,37 @@ class ModsTab(QWidget):
         """Export List…: the mods as text to copy or save (1.6.4)."""
         from .exportlist import ExportModListDialog
         if self.inst and self.mods:
-            ExportModListDialog(self.app, self.inst, list(self.mods), self).exec()
+            ExportModListDialog(self.app, self.inst, sorted(self.mods, key=lambda m: m.title.lower()), self).exec()
+
+    # ---- sorting (1.9.1) -------------------------------------------------------------------------------
+    def _sorted(self, mods: list[LocalMod]) -> list[LocalMod]:
+        """In the order of the column that was clicked, then A to Z. After a mod is turned on or off, the mods that
+        were listed keep their places (the row under the mouse stays the same mod) until the list is opened again."""
+        column, backwards = self.table.sort
+        by_name = sorted(mods, key=lambda m: m.title.lower(), reverse=column == NAME and backwards)
+        if column == SWITCH:
+            by_name.sort(key=lambda m: m.enabled != backwards)
+        elif column == VERSION:  # version numbers of different mods don't compare: the ones with an update go first
+            by_name.sort(key=lambda m: (m.sha1 in self.updates) == backwards)
+        elif column == SOURCE:
+            by_name.sort(key=lambda m: m.source.lower(), reverse=backwards)
+        if not self._hold:
+            return by_name
+        place = {m.base_name: n for n, m in enumerate(self.mods)}
+        kept = iter(sorted((m for m in by_name if m.base_name in place), key=lambda m: place[m.base_name]))
+        return [next(kept) if m.base_name in place else m for m in by_name]
+
+    def _sort_changed(self, column: int, backwards: bool) -> None:
+        self._hold = False
+        self.app.settings.mods_sort = next(k for k, v in SORTS.items() if v == (column, backwards))
+        self.app.settings.save(self.app.home)
+        if self.inst and self.mods:
+            self._fill(self.inst, self.mods)
+            self.table.scrollToTop()
+
+    def _refresh(self) -> None:
+        self._hold = False
+        self.reload()
 
     def reload(self) -> None:
         """Rescan the mods folder. One scan at a time: asking again mid-scan runs one more scan afterwards,
@@ -276,12 +331,14 @@ class ModsTab(QWidget):
         def work(progress):
             mods = self.app.scanner.scan(inst)
             progress("Checking mod compatibility…")
-            return mods, self.app.installer.check_instance(inst, mods)
+            issues = self.app.installer.check_instance(inst, mods)
+            return mods, issues, bool(issues) and self.app.launch_checks.ran_fine(inst)
 
         def done(result):
-            mods, issues = result
+            mods, issues, ran_fine = result
             if self.inst and inst.id == self.inst.id:
-                self.issues = issues
+                self.ran_fine = ran_fine  # the game disagrees with the mods' own rules: it's right
+                self.issues, self.quiet = ([], issues) if ran_fine else self.app.launch_checks.split(inst, issues)
             self._fill(inst, mods)
             self._show_issue_bar()
             finished()
@@ -297,7 +354,33 @@ class ModsTab(QWidget):
 
         self.runner.run(work, on_done=done, on_error=failed)
 
+    def ignore_problems(self) -> None:
+        """Ignore: these don't matter here."""
+        if not self.inst or not self.issues:
+            return
+        n = len(self.issues)
+        self.app.launch_checks.ignore(self.inst, self.issues)
+        self.quiet, self.issues = self.quiet + self.issues, []
+        self._fill(self.inst, self.mods)
+        self._show_issue_bar()
+        self.runner.status(f"Ignoring {n} problem{'s' if n != 1 else ''} in {self.inst.name}")
+
+    def _show_quiet(self) -> None:
+        from .dialogs import IssuesDialog
+        dlg = IssuesDialog(self.quiet, self.inst, self, action="" if self.ran_fine else "Stop Ignoring",
+                           note="The game already ran fine with these mods, so Craftd doesn't warn about them." if self.ran_fine
+                           else "You chose to ignore these.")
+        if dlg.exec() and dlg.acted:
+            self.app.launch_checks.ignore(self.inst, [])
+            self.issues, self.quiet = self.issues + self.quiet, []
+            self._fill(self.inst, self.mods)
+            self._show_issue_bar()
+
     def _show_issue_bar(self) -> None:
+        n = len(self.quiet)
+        what = "problem" if any(i.severity == "error" for i in self.quiet) else "warning"
+        self.quiet_btn.setText(f"{n} {what}{'s' if n != 1 else ''} {'hidden' if self.ran_fine else 'ignored'}")
+        self.quiet_btn.setVisible(bool(n))
         errors = [i for i in self.issues if i.severity == "error"]
         warnings = [i for i in self.issues if i.severity != "error"]
         if not self.issues:
@@ -305,7 +388,7 @@ class ModsTab(QWidget):
             return
         parts = []
         if errors:
-            parts.append(f"{len(errors)} problem{'s' if len(errors) != 1 else ''} that will stop the game from starting")
+            parts.append(f"{len(errors)} problem{'s' if len(errors) != 1 else ''} that can stop the game from starting")
         if warnings:
             parts.append(f"{len(warnings)} warning{'s' if len(warnings) != 1 else ''}")
         first = (errors or warnings)[0]
@@ -315,13 +398,14 @@ class ModsTab(QWidget):
 
     def _show_problems(self) -> None:
         from .dialogs import IssuesDialog
-        IssuesDialog(self.issues, self.inst, self).exec()
+        dlg = IssuesDialog(self.issues, self.inst, self, action="Ignore All")
+        if dlg.exec() and dlg.acted:
+            self.ignore_problems()
 
     @fills_table
     def _fill(self, inst: Instance, mods: list[LocalMod]) -> None:
         if not self.inst or inst.id != self.inst.id:
             return  # the user switched instances while we were scanning
-        self.mods = mods
         here = {m.sha1 for m in mods}
         self.updates = {sha1: v for sha1, v in self.updates.items() if sha1 in here}
         self.update_btn.setText(f"Update All ({len(self.updates)})")
@@ -329,6 +413,7 @@ class ModsTab(QWidget):
         if self.app.updates.keep_only(inst, here):  # updated or removed since
             self.updates_changed.emit(inst.id)
         self.export_btn.setEnabled(bool(mods))
+        self.mods = mods = self._sorted(mods)
         self.table.set_mods(mods)
         bad_files = {}
         for issue in self.issues:
@@ -357,6 +442,7 @@ class ModsTab(QWidget):
             self.app.installer.set_enabled(mod, on)
         except OSError as exc:
             QMessageBox.warning(self, "Craftd", f"Couldn't rename {mod.filename}: {exc}")
+        self._hold = True
         self.reload()
         self.mods_changed.emit()
 
@@ -456,6 +542,7 @@ class ModsTab(QWidget):
                 self.app.installer.set_enabled(m, on)
             except OSError as exc:
                 QMessageBox.warning(self, "Craftd", f"Couldn't rename {m.filename}: {exc}")
+        self._hold = True
         self.reload()
         self.mods_changed.emit()
 
@@ -762,6 +849,8 @@ class PacksTab(QWidget):
         super().__init__()
         self.app, self.runner = app, runner
         self.inst: Instance | None = None
+        self.loading = self._again = False
+        self._stale = False  # something changed while the tab wasn't showing: look when it is
         self.resourcepacks = _PackSection(self, packlib.RESOURCE_PACKS, "Resource packs")
         self.shaders = _PackSection(self, packlib.SHADERS, "Shaders")
         # Iris / Oculus status under the Shaders heading
@@ -793,21 +882,53 @@ class PacksTab(QWidget):
         self.iris.hide()
         for section in (self.resourcepacks, self.shaders):
             section.fill([])
+            section.count.setText("")
             section.set_enabled(bool(inst))
-        if inst:
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Look again, now or (1.9.1) when the tab is opened: an unzipped pack can have thousands of files to add up."""
+        if self.isVisible():
+            self.reload()
+        else:
+            self._stale = True
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._stale:
             self.reload()
 
     def reload(self) -> None:
+        """List the packs, in the background. One look at a time, like the Mods tab."""
         inst = self.inst
+        self._stale = False
         if not inst:
             return
-        self.resourcepacks.fill(packlib.installed(inst, packlib.RESOURCE_PACKS))
-        self.shaders.fill(packlib.installed(inst, packlib.SHADERS))
-        if inst.loader == "vanilla":
-            self._show_iris(False)
+        if self.loading:
+            self._again = True
             return
-        self.runner.run(lambda p: packlib.has_shader_mod(self.app.scanner.scan(inst)),
-                        on_done=lambda has: self._show_iris(has, inst), progress=lambda _: None)
+        self.loading, self._again = True, False
+
+        def work(_progress):
+            packs = [packlib.installed(inst, kind) for kind in (packlib.RESOURCE_PACKS, packlib.SHADERS)]
+            return *packs, inst.loader != "vanilla" and packlib.has_shader_mod(self.app.scanner.scan(inst))
+
+        def done(result) -> None:
+            if self.inst and self.inst.id == inst.id:
+                self.resourcepacks.fill(result[0])
+                self.shaders.fill(result[1])
+                self._show_iris(result[2], inst)
+            finished()
+
+        def failed(message: str) -> None:
+            finished()
+            self.runner.default_error(message)
+
+        def finished() -> None:
+            self.loading = False
+            if self._again:
+                self.reload()
+        self.runner.run(work, on_done=done, on_error=failed, progress=lambda _: None)
 
     def _show_iris(self, has: bool, inst: Instance | None = None) -> None:
         inst = inst or self.inst

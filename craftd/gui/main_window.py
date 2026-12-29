@@ -105,7 +105,8 @@ class MainWindow(QMainWindow):
         self.list.itemClicked.connect(self._tile_clicked)
         self.list.itemDoubleClicked.connect(self._tile_double_clicked)  # like Prism: double-click to play
         self.list.dropped_on_folder.connect(self.move_to_folder)
-        self.list.layout_changed.connect(lambda: self.refresh_instances())
+        self.list.moved.connect(self.move_tile)
+        self.list.layout_changed.connect(lambda: self.refresh_instances(only_grid=True))
         self.list.play_clicked.connect(self._card_play)
         self.search = SearchBox(park)
         self.search.setPlaceholderText("Search instances")
@@ -155,7 +156,7 @@ class MainWindow(QMainWindow):
         running = lambda inst: inst.id in self.running  # noqa: E731
         self.worlds_tab = WorldsTab(app, self.runner, running)
         self.worlds_tab.added_elsewhere.connect(self.mods_tab.reload)
-        self.worlds_tab.added_elsewhere.connect(self.packs_tab.reload)
+        self.worlds_tab.added_elsewhere.connect(self.packs_tab.refresh)
         self.worlds_tab.play = self.play_world  # ▶ Play a world / ▶ Join a server (1.6.3)
         self.shots_tab = ScreenshotsTab(app, self.runner, running)
         self.notes_tab = NotesTab(app, self.runner, running)
@@ -172,11 +173,11 @@ class MainWindow(QMainWindow):
         self.mods_tab.mods_changed.connect(lambda: setattr(self.carry_tab, "detected_for", None))
         self.mods_tab.updates_changed.connect(self._show_updates)
         self.carry_tab.mods_changed.connect(self.mods_tab.reload)
-        self.carry_tab.mods_changed.connect(self.packs_tab.reload)  # packs can come along too
-        self.mods_tab.packs_changed.connect(self.packs_tab.reload)
+        self.carry_tab.mods_changed.connect(self.packs_tab.refresh)  # packs can come along too
+        self.mods_tab.packs_changed.connect(self.packs_tab.refresh)
         for tab in (self.mods_tab, self.packs_tab):  # a world was added there: the Worlds tab looks again when it's shown
             tab.packs_changed.connect(lambda: setattr(self.worlds_tab, "loaded_for", None))
-        self.mods_tab.mods_changed.connect(self.packs_tab.reload)  # Iris added or removed
+        self.mods_tab.mods_changed.connect(self.packs_tab.refresh)  # Iris added or removed
         self.packs_tab.mods_changed.connect(self.mods_tab.reload)
         self.packs_tab.mods_changed.connect(lambda: setattr(self.carry_tab, "detected_for", None))
         self.carry_tab.mods_changed.connect(self._recount_ready)
@@ -501,7 +502,10 @@ class MainWindow(QMainWindow):
             self.filter_kind = kind
         if sort is not None:
             self.sort_key = sort
-        self.refresh_instances()
+            if self.app.settings.instance_sort != sort:
+                self.app.settings.instance_sort = sort
+                self.app.settings.save(self.app.home)
+        self.refresh_instances(only_grid=True)
 
     def _card_play(self, inst_id: str) -> None:
         inst = next((i for i in self.instances if i.id == inst_id), None)
@@ -520,8 +524,9 @@ class MainWindow(QMainWindow):
         self.refresh_instances()  # the cards' ▶ / ⏹, and playtime everywhere
 
     # ---- instance grid -----------------------------------------------------------------------------
-    def refresh_instances(self, select_id: str | None = None) -> None:
-        """Rebuild the grid: the instances (and folders) at the current level, with their icons."""
+    def refresh_instances(self, select_id: str | None = None, only_grid: bool = False) -> None:
+        """Rebuild the grid: the instances (and folders) at the current level, with their icons.
+        only_grid: just the order or what's listed changed, so the open instance's mods aren't read again (1.9.1)."""
         current = select_id or self._current_id
         self.instances = self.app.manager.list()
         by_id = {i.id: i for i in self.instances}
@@ -546,7 +551,10 @@ class MainWindow(QMainWindow):
             in_folders = {i for f in folders.folders for i in f.instances}
             entries = [("instance", i) for i in self.instances if i.id not in in_folders] + \
                       [("folder", f) for f in folders.folders]
-        if self.sort_key:
+            if self.sort_key in (None, "mine"):
+                entries = folders.arranged(entries)  # the way you dragged them (1.9.1)
+        self.list.can_arrange = not filtering
+        if self.sort_key not in (None, "mine"):
             entries = self._sorted(entries)
         pinned = self.app.activity.pinned
         entries = sorted(entries, key=lambda e: not (e[0] == "instance" and pinned(e[1].id)))  # pins first
@@ -588,7 +596,7 @@ class MainWindow(QMainWindow):
                 inside = sum(1 for i in obj.instances if i in by_id)
                 item.setData(SUBTITLE_ROLE, f"Folder · {inside} instance{'' if inside == 1 else 's'}")
                 item.setData(PLAY_ROLE, "")
-                item.setToolTip(f"{obj.name}: {inside} instance(s)\nClick to open. Drag instances onto it to add them.")
+                item.setToolTip(f"{obj.name}: {inside} instance(s)\nClick to open. Drag instances onto its middle to add them.")
             self.list.addItem(item)
 
         if current not in by_id:
@@ -597,7 +605,8 @@ class MainWindow(QMainWindow):
         row = next((n for n, (k, o) in enumerate(entries) if k == "instance" and o.id == current), -1)
         self.list.setCurrentRow(row)
         self.list.blockSignals(False)
-        self._show(by_id.get(current))
+        if not (only_grid and current and self.mods_tab.inst and self.mods_tab.inst.id == current):
+            self._show(by_id.get(current))
         if self.app.settings.guide == "started":
             self.update_tour_notice()
 
@@ -918,11 +927,40 @@ class MainWindow(QMainWindow):
             self.app.folders.move(with_instance, folder.id)
         self.refresh_instances()
 
+    def move_tile(self, source: int, before: int) -> None:
+        """A tile was dragged to another spot: keep the new order (of the main grid, or of the open folder). In Classic
+        and Rail that switches the sort to My order, starting from what was on the screen."""
+        if not 0 <= source < len(self.entries) or self.filter_text or self.filter_kind != "all":
+            return
+        entries = list(self.entries)
+        entry = entries.pop(source)
+        entries.insert(before - (before > source), entry)
+        self.app.folders.arrange(entries, self.open_folder_id)
+        if self.sort_key not in (None, "mine"):
+            box = getattr(self.shell, "sort", None)
+            if box is not None:
+                box.setCurrentIndex(box.findData("mine"))  # and that refreshes the grid
+        else:
+            self.refresh_instances(only_grid=True)
+        name = entry[1].name
+        pinned = self.app.activity.pinned
+        if entry[0] == "instance" and pinned(entry[1].id) and self.entries[:len(entries)] != entries:
+            self.statusBar().showMessage(f"{name} is pinned, so it stays at the top. Unpin it to move it further down.", 8000)
+        elif self.entries != entries:
+            self.statusBar().showMessage(f"Moved {name}, after your pinned instances", 6000)
+        else:
+            self.statusBar().showMessage(f"Moved {name}", 4000)
+
+    def reset_order(self) -> None:
+        self.app.folders.reset_order()
+        self.refresh_instances(only_grid=True)
+        self.statusBar().showMessage("Your instances are back in their usual order", 5000)
+
     def move_to_folder(self, instance_id: str, folder_id: str | None) -> None:
         self.app.folders.move(instance_id, folder_id)
         target = self.app.folders.get(folder_id) if folder_id else None
         self.statusBar().showMessage(f"Moved to {target.name}" if target else "Moved back to all instances", 5000)
-        self.refresh_instances()
+        self.refresh_instances(only_grid=True)
 
     def rename_folder(self, folder_id: str) -> None:
         folder = self.app.folders.get(folder_id)
@@ -993,11 +1031,14 @@ class MainWindow(QMainWindow):
     def empty_menu(self) -> QMenu:
         menu = QMenu(self)
         menu.addAction("New Folder…", self.new_folder)
+        if self.app.folders.order and self.sort_key in (None, "mine"):
+            menu.addAction("Reset Order", self.reset_order)
         return menu
 
     def _tab_changed(self, _index: int) -> None:
         if self.tabs.currentWidget() is self.packs_tab:
-            self.packs_tab.reload()  # packs added in Minecraft or Explorer show up
+            if not self.packs_tab.loading:  # showing it may have started that already
+                self.packs_tab.reload()  # packs added in Minecraft or Explorer show up
         elif self.tabs.currentWidget() is self.carry_tab:
             self.carry_tab.ensure_detected()
         elif self.tabs.currentWidget() is self.logs_tab and self.logs_tab.showing_crash_help():

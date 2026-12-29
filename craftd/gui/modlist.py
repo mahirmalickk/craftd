@@ -15,7 +15,13 @@ from ..mods import LocalMod
 from . import frames, pixelart, theme
 
 SELECT, NAME, VERSION, SOURCE, SWITCH, TRASH = range(6)
-HEADERS = ["", "Mod", "Version", "Source", "", ""]
+HEADERS = ["", "Mod", "Version", "Source", "On", ""]
+# Settings.mods_sort -> (column, backwards)
+SORTS = {"off": (SWITCH, False), "on": (SWITCH, True), "name": (NAME, False), "name-back": (NAME, True),
+         "version": (VERSION, False), "version-back": (VERSION, True), "source": (SOURCE, False), "source-back": (SOURCE, True)}
+SORT_TIPS = {NAME: "Sort by name", VERSION: "Sort by version: mods with an update first", SOURCE: "Sort by where it's from",
+             SWITCH: "Sort by on or off"}
+SORT_ARROW = ["..#..", ".###.", "#####"]
 FILE_ROLE = Qt.ItemDataRole.UserRole + 1
 UPDATE_ROLE = Qt.ItemDataRole.UserRole + 2  # the newer version, when Check for Updates found one
 
@@ -36,15 +42,56 @@ class _SelectHeader(QHeaderView):
         self.setSectionsClickable(True)
         self.setHighlightSections(False)
         self.sectionClicked.connect(self._clicked)
+        self.hot = -1  # the sortable column under the mouse
+        self.setMouseTracking(True)
 
     def _clicked(self, section: int) -> None:
         if section == self.view.c_select:
             self.view.toggle_all()
+        elif section in self.view.sortable:
+            column, backwards = self.view.sort
+            self.view.set_sort(section, section == column and not backwards)
+            self.view.sort_changed.emit(*self.view.sort)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        super().mouseMoveEvent(event)
+        self._hover(self.logicalIndexAt(event.position().toPoint()))
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        super().leaveEvent(event)
+        self._hover(-1)
+
+    def _hover(self, section: int) -> None:
+        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if section in self.view.sortable or
+                                  section == self.view.c_select else Qt.CursorShape.ArrowCursor)
+        hot = section if section in self.view.sortable else -1
+        if hot != self.hot:
+            self.hot = hot
+            self.viewport().update()
+
+    def _arrow(self, painter: QPainter, rect: QRect, logical: int) -> None:
+        """A pixel arrow after the column's name: the sorted column's (up, or down when it's backwards), or a faint one
+        under the mouse."""
+        column, backwards = self.view.sort
+        font = QFont(self.font())
+        font.setPixelSize(theme.px("caption"))
+        font.setBold(True)
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.6)
+        a = 3 if theme.px("caption") > 14 else 2
+        x = rect.left() + 6 + QFontMetrics(font).horizontalAdvance(self.view.horizontalHeaderItem(logical).text()) + 4 * a
+        y = rect.center().y() - len(SORT_ARROW) * a // 2
+        color = QColor(theme.color("text" if logical == column else "faint"))
+        for row, line in enumerate(reversed(SORT_ARROW) if logical == column and backwards else SORT_ARROW):
+            for col, ch in enumerate(line):
+                if ch == "#":
+                    painter.fillRect(x + col * a, y + row * a, a, a, color)
 
     def paintSection(self, painter: QPainter, rect: QRect, logical: int) -> None:
         painter.save()
         super().paintSection(painter, rect, logical)
         painter.restore()
+        if logical in self.view.sortable and (logical == self.view.sort[0] or logical == self.hot):
+            self._arrow(painter, rect, logical)
         if logical != self.view.c_select or not self.view.mods:
             return
         n, total = len(self.view.checked), len(self.view.mods)
@@ -157,11 +204,14 @@ class ModList(QTableWidget):
     toggled = Signal(object, bool)     # a mod's switch was flipped: (mod, on)
     remove_requested = Signal(list)    # the trash can (or Delete) was used on these mods
     checks_changed = Signal()
+    sort_changed = Signal(int, bool)   # a header was clicked: (column, backwards)
 
     def __init__(self, parent=None, *, headers=HEADERS, select=SELECT, switch: int | None = SWITCH, trash=TRASH,
-                 two_line: int | None = VERSION, stretch=(NAME, VERSION), key=lambda m: m.base_name):
+                 two_line: int | None = VERSION, stretch=(NAME, VERSION), sortable=tuple(SORT_TIPS), key=lambda m: m.base_name):
         super().__init__(0, len(headers), parent)
         self.c_select, self.c_switch, self.c_trash, self.c_two_line = select, switch, trash, two_line
+        self.sortable: tuple = sortable
+        self.sort: tuple[int, bool] = (-1, False)  # (column, backwards); the tab puts the rows in order
         self.key = key  # what identifies a row across refreshes (a mod's file name without .disabled)
         self.mods: list = []  # the rows: LocalMods here, InstalledPacks in Packs & Shaders
         self.checked: set[str] = set()   # key of each checked row
@@ -172,6 +222,8 @@ class ModList(QTableWidget):
 
         self.setHorizontalHeader(_SelectHeader(self))
         self.setHorizontalHeaderLabels(headers)
+        for col in sortable:
+            self.horizontalHeaderItem(col).setToolTip(SORT_TIPS[col] + ". Click again to turn it around.")
         self.setItemDelegate(_RowDelegate(self))
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -196,6 +248,10 @@ class ModList(QTableWidget):
                 header.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch if col in stretch
                                             else QHeaderView.ResizeMode.ResizeToContents)
         self.apply_metrics()
+
+    def set_sort(self, column: int, backwards: bool = False) -> None:
+        self.sort = (column, backwards)
+        self.horizontalHeader().viewport().update()
 
     # ---- filling ----------------------------------------------------------------------------------
     def apply_metrics(self) -> None:
@@ -234,7 +290,7 @@ class ModList(QTableWidget):
     def packs(cls, parent=None) -> "ModList":
         """The Packs & Shaders version: select, Name, Size, Kind, trash. No switch: packs are chosen in-game."""
         return cls(parent, headers=["", "Name", "Size", "Kind", ""], select=0, switch=None, trash=4, two_line=None,
-                   stretch=(1,), key=lambda p: p.path.name)
+                   stretch=(1,), sortable=(), key=lambda p: p.path.name)
 
     def checked_mods(self) -> list:
         return [m for m in self.mods if self.key(m) in self.checked]
