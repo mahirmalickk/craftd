@@ -439,13 +439,16 @@ def test_browser_without_key_has_no_switch(app, monkeypatch):
     assert dlg.source == "modrinth"
 
 
-def test_resource_packs_stay_on_modrinth(cfapp, monkeypatch):
+def test_resource_packs_can_come_from_curseforge_too(cfapp, monkeypatch):  # since 1.9.0 (test_192.py)
     win, inst, dlg = _browser(cfapp, monkeypatch)
     dlg.set_source("curseforge")
     _settle(win)
     dlg.kind_tabs.setCurrentIndex(1)
     _settle(win)
-    assert not dlg.source_row.isVisible() and not dlg.searching_curseforge
+    assert dlg.source_row.isVisible() and dlg.searching_curseforge
+    assert dlg.search.placeholderText().startswith("Search CurseForge resource packs")
+    dlg.close()
+    win.close()
 
 
 def test_blocked_mod_opens_manual_window(cfapp, cf, monkeypatch, tmp_path):

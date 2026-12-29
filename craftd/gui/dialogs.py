@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
@@ -19,7 +19,7 @@ from ..instances import LOADER_LABELS, LOADERS, Instance
 from ..paths import prism_instance_dirs
 from . import theme
 from .blocks import art_pixel
-from .widgets import WrapCheckBox, flow_row, room_for_everything
+from .widgets import ElidedLabel, WrapCheckBox, can_minimize, flow_row, room_for_everything
 from .workers import Runner
 
 
@@ -556,7 +556,7 @@ class SettingsDialog(QDialog):
     """Prism-style settings: a list of pages on the left, the chosen page on the right.
 
     Appearance previews live; everything else applies on Save. Cancel puts everything back.
-    Clearing the cache (Storage) happens right away, since it can't be "un-saved"."""
+    Cleaning up (Storage) happens right away, since it can't be "un-saved"."""
 
     PAGES = ["General", "Accounts", "Skins", "Appearance", "Layout", "Java", "Memory", "Mods", "Carry Over",
              "Storage", "Network", "Guide", "About"]
@@ -652,6 +652,8 @@ class SettingsDialog(QDialog):
 
     def _page_shown(self, row: int) -> None:
         # signed in or switched account on the Accounts page: the Skins page shows that account's skin
+        if self.PAGES[row] == "Storage":
+            self.storage_panel.shown()
         if self.PAGES[row] == "Skins":
             acc = self.app.accounts.active()
             if (acc.uuid if acc else None) != self.skins_panel.shown_for:
@@ -718,12 +720,82 @@ class SettingsDialog(QDialog):
         self.open_log.setChecked(self.app.settings.open_log_on_launch)
         log_note = _muted("Launching switches to the instance's Logs tab, so you can watch Minecraft start and see "
                           "any errors as they happen.")
-        return self._column(self._section("Launching"), self.open_log, log_note, "gap",
+        self.check_mods = WrapCheckBox("Check mods before every launch")
+        self.check_mods.setChecked(self.app.settings.check_mods_before_launch)
+        check_note = _muted("Finds missing or mismatched mods before the game crashes, and offers to fix them. Mods the "
+                            "game already ran fine with aren't checked again.")
+        # 1.9.0: Windows notifications
+        self.notify_installs = WrapCheckBox("A mod or modpack finished installing")
+        self.notify_installs.setChecked(self.app.settings.notify_installs)
+        self.notify_crashes = WrapCheckBox("Minecraft crashed")
+        self.notify_crashes.setChecked(self.app.settings.notify_crashes)
+        self.notify_updates = WrapCheckBox("Updates are ready for your mods")
+        self.notify_updates.setChecked(self.app.settings.notify_updates)
+        notify_note = _muted("Only shown when Craftd is minimized or behind another window.")
+        # 1.9.0: Discord
+        self.discord_status = WrapCheckBox("Show what I'm playing on Discord")
+        self.discord_status.setChecked(self.app.settings.discord_status)
+        discord_note = _muted("Friends see the instance's name, its version and how long you've played. Discord has to be "
+                              "open on this computer.")
+        self.discord_state = QLabel()
+        self.discord_state.setWordWrap(True)
+        self.discord_status.toggled.connect(self._show_discord_state)
+        timer = QTimer(self, interval=1000)
+        timer.timeout.connect(self._show_discord_state)
+        timer.start()
+        self._show_discord_state()
+        notify_title = "Windows notifications" if sys.platform.startswith("win") else "Notifications"
+        return self._column(self._section("Launching"), self.open_log, log_note, self.check_mods, check_note, "gap",
+                            self._section(notify_title), self.notify_installs, self.notify_crashes, self.notify_updates,
+                            notify_note, "gap",
+                            self._section("Discord"), self.discord_status, discord_note, self.discord_state,
+                            QLabel("What friends see:"),
+                            self._discord_card(), "gap",
                             self._section("Worlds"), self.backup_worlds, backup_note, "gap",
                             self._section("Waitlist"), self.check_waitlist, waitlist_note, "gap",
                             self._section("Prism Launcher instances folder"), prism_row, prism_note, "gap",
                             self._section("MultiMC instances folder"), mmc_row, mmc_note, "gap",
                             self._section("Craftd's data folder"), data, flow_row(open_data))
+
+    def _show_discord_state(self, *_args) -> None:
+        """Whether it's working right now: without this, a Discord that isn't found looks like a broken setting."""
+        if not self.discord_status.isChecked():
+            text = "Off."
+        elif not self.app.settings.discord_status:
+            text = "Click Save to turn it on."
+        else:
+            text = {"idle": "On. It shows while a game is running.",
+                    "connecting": "Connecting to Discord…",
+                    "shown": "Connected. If friends can't see it, turn on activity sharing in Discord's own settings.",
+                    "not found": "Discord isn't open. Craftd keeps looking while the game runs.",
+                    "refused": "Discord is open but didn't take it. Craftd keeps trying while the game runs.",
+                    }[self.app.discord.state]
+        if text != self.discord_state.text():
+            self.discord_state.setText(text)
+            self.discord_state.setStyleSheet(f"color: {theme.color('available')};" if text.startswith("Connected") else "")
+
+    def _discord_card(self) -> QWidget:
+        """An example of how it looks on Discord, with the instance you played last."""
+        from .theme import logo_pixmap
+        inst = max(self.app.manager.list(), key=lambda i: self.app.activity.last_played(i) or 0, default=None)
+        card = QFrame()
+        card.setObjectName("SetupBox")
+        icon = QLabel()
+        icon.setPixmap(logo_pixmap(48))
+        words = QVBoxLayout()
+        words.setSpacing(1)
+        words.addWidget(QLabel("Playing Craftd"))
+        name = ElidedLabel(inst.name if inst else "Survival", mode=Qt.TextElideMode.ElideRight)
+        words.addWidget(name)
+        words.addWidget(_muted(f"{inst.loader_label} {inst.game_version}" if inst else "Fabric 26.3"))
+        words.addWidget(_muted("1:24:07 elapsed"))
+        row = QHBoxLayout(card)
+        row.setContentsMargins(14, 10, 14, 10)
+        row.addWidget(icon)
+        row.addSpacing(6)
+        row.addLayout(words, 1)
+        self.discord_card = card
+        return card
 
     def _browse_multimc(self) -> None:
         start = self.multimc_folder.text() or str(Path.home())
@@ -834,7 +906,13 @@ class SettingsDialog(QDialog):
                            "missing instead.")
         self.hide_installed = WrapCheckBox("Hide mods I already have in Add from Modrinth")
         self.hide_installed.setChecked(s.hide_installed)
+        self.check_updates = WrapCheckBox("Look for updates in the background")
+        self.check_updates.setChecked(self.app.settings.check_updates_on_start)
+        updates_note = _muted("When Craftd starts, and every few hours while it's open. An instance with updates gets a "
+                              "green badge with how many. One made from a modpack gets it when the pack itself has a "
+                              "newer version.")
         return self._column(self._section("Builds"), builds_label, flow_row(self.builds), builds_note, "gap",
+                            self._section("Updates"), self.check_updates, updates_note, "gap",
                             self._section("Dependencies"), self.auto_deps, deps_note, "gap",
                             self._section("Add from Modrinth"), self.hide_installed)
 
@@ -855,45 +933,9 @@ class SettingsDialog(QDialog):
                             self.c_opts, "gap", note)
 
     def _storage(self) -> QWidget:
-        from ..extras import human_size
-        self._human = human_size
-        self.cache_form = QFormLayout()
-        self.cache_total = QLabel()
-        clear = QPushButton("Clear Cache")
-        clear.clicked.connect(self._clear_cache)
-        open_data = QPushButton("Open Data Folder")
-        open_data.clicked.connect(lambda: self._open(self.app.home))
-        note = _muted("The cache is what Craftd can download again: it makes lists and icons load faster. "
-                      "Clearing it doesn't touch your instances, mods, settings or waitlists.")
-        self._fill_cache()
-        games = self.app.games
-        versions = games.installed_versions()
-        game_label = _muted((f"Minecraft {', '.join(versions)} · {human_size(games.disk_usage())}. " if versions
-                             else "None downloaded yet. ") + "Shared by all instances, so each version is "
-                            "downloaded once.")
-        open_games = QPushButton("Open Game Files Folder")
-        open_games.clicked.connect(lambda: (games.root.mkdir(parents=True, exist_ok=True), self._open(games.root)))
-        return self._column(self._section("Cache"), self.cache_form, self.cache_total, note, "gap",
-                            flow_row(clear, open_data), "gap", self._section("Minecraft game files"), game_label,
-                            flow_row(open_games))
-
-    def _fill_cache(self) -> None:
-        while self.cache_form.rowCount():
-            self.cache_form.removeRow(0)
-        usage = self.app.cache_usage()
-        for label, size in usage:
-            value = QLabel(self._human(size))
-            value.setObjectName("Muted")
-            self.cache_form.addRow(label, value)
-        total = sum(size for _, size in usage)
-        self.cache_total.setText(f"Total: {self._human(total)}" if usage else "The cache is empty.")
-
-    def _clear_cache(self) -> None:
-        if QMessageBox.question(self, "Clear cache", "Delete Craftd's cache? It's rebuilt as needed "
-                                "(mod lookups need internet the next time).") != QMessageBox.StandardButton.Yes:
-            return
-        self.app.clear_cache()
-        self._fill_cache()
+        from .storagepage import StoragePanel
+        self.storage_panel = StoragePanel(self.app, self.runner, getattr(self.parent(), "running", None))
+        return self.storage_panel  # measures once the page is shown
 
     def _java(self) -> QWidget:
         s = self.original
@@ -1140,6 +1182,10 @@ class SettingsDialog(QDialog):
             check_waitlist_on_start=self.check_waitlist.isChecked(),
             backup_worlds_on_version_change=self.backup_worlds.isChecked(),
             open_log_on_launch=self.open_log.isChecked(),
+            check_mods_before_launch=self.check_mods.isChecked(),
+            notify_installs=self.notify_installs.isChecked(), notify_crashes=self.notify_crashes.isChecked(),
+            notify_updates=self.notify_updates.isChecked(), discord_status=self.discord_status.isChecked(),
+            check_updates_on_start=self.check_updates.isChecked(),
             prism_folder=self.prism_folder.text().strip(), multimc_folder=self.multimc_folder.text().strip(),
             stable_first=bool(self.builds.currentData()), auto_dependencies=self.auto_deps.isChecked(),
             hide_installed=self.hide_installed.isChecked(),
@@ -1854,6 +1900,7 @@ class GameDownloadDialog(QDialog):
         self.report = None
         self.cancel = threading.Event()
         self.setWindowTitle(f"Minecraft {version}")
+        can_minimize(self)
         self.setMinimumWidth(640)
         heading = QLabel(f"Getting Minecraft {version}")
         heading.setObjectName("DialogTitle")
@@ -1948,6 +1995,7 @@ class ModpackInstallDialog(QDialog):
         self.installed: Instance | None = None
         self.cancel = threading.Event()
         self.setWindowTitle(f"Installing {title}")
+        can_minimize(self)
         self.setMinimumWidth(640)
 
         self.logo = QLabel()
@@ -2037,6 +2085,8 @@ class ModpackInstallDialog(QDialog):
         self.bar.setRange(0, max(self.bar.maximum(), 1))
         self.bar.setValue(self.bar.maximum())
         self.heading.setText(f"Installed {inst.name}")
+        self.app.notify("installs", f"Installed {inst.name}", "It's ready to play." if not self.manual else
+                        "A few files are left for you to download.")
         self.status.setText("Ready to play: select it and press ▶ Launch.")
         if self.manual:
             from .manualdl import offer

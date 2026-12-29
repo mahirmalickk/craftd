@@ -10,11 +10,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QFile, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QFile, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QImage, QImageReader, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
-    QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
+    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView,
+    QInputDialog, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -112,6 +112,8 @@ class _Lazy(QWidget):
 class WorldsTab(_Lazy):
     """The instance's worlds (back up, restore, copy, rename, delete) and its multiplayer server list."""
 
+    added_elsewhere = Signal()  # mods or packs were added from the Add worlds window
+
     def __init__(self, app: Craftd, runner: Runner, is_running: Callable[[Instance], bool]):
         super().__init__(app, runner, is_running)
         self.worlds: list[worldlib.World] = []
@@ -127,12 +129,15 @@ class WorldsTab(_Lazy):
         self.backups_btn = QPushButton("Backups…")
         self.backups_btn.setToolTip("Every backup of this instance's worlds: restore one, or tidy them up")
         self.backups_btn.clicked.connect(lambda: self.show_backups(None))
+        self.add_btn = QPushButton("+ Add World…")
+        self.add_btn.setToolTip("Get a world from CurseForge, or add one from a zip on your computer")
+        self.add_btn.clicked.connect(self.add_world)
         head = QHBoxLayout()
         head.addWidget(_heading("Worlds"))
         head.addWidget(self.count)
         head.addStretch(1)
-        head.addWidget(self.backups_btn)
-        head.addWidget(self.saves_btn)
+        self.count.setWordWrap(False)
+        head.addWidget(flow_row(self.add_btn, self.backups_btn, self.saves_btn, right=True))
         self.table = _tree(["World", "Mode", "Version", "Last played", "Size"])
         self.table.itemSelectionChanged.connect(self.update_buttons)
         self.table.itemDoubleClicked.connect(lambda *_: self.open_world_folder())
@@ -280,11 +285,48 @@ class WorldsTab(_Lazy):
         if self.inst and self.loaded_for == self.inst.id and not self.running() and self.isVisible():
             self.reload()  # the game may have made, changed or saved worlds and servers
 
+    # ---- adding one (1.9.0) ----------------------------------------------------------------------------
+    def add_world(self) -> None:
+        """From CurseForge or a zip. Without a CurseForge key there's only the zip, so there's no menu."""
+        if not self.inst:
+            return
+        if not getattr(self.app.client, "has_curseforge", False):
+            self.add_world_file()
+            return
+        menu = QMenu(self)
+        menu.addAction("Browse CurseForge…", self.browse_worlds)
+        menu.addAction("From a Zip File…", self.add_world_file)
+        menu.popup(self.add_btn.mapToGlobal(self.add_btn.rect().bottomLeft()))
+        self._add_menu = menu
+
+    def browse_worlds(self) -> None:
+        from .browser import BrowseModsDialog
+        dialog = BrowseModsDialog(self.app, self.runner, self.inst, self, kind="world")
+        dialog.exec()
+        if dialog.changed or dialog.packs_changed:
+            self.added_elsewhere.emit()  # its other tabs add mods and packs
+        self.reload()
+
+    def add_world_file(self) -> None:
+        inst = self.inst
+        if not inst:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, f"Add a world to {inst.name}", str(Path.home() / "Downloads"),
+                                              "Worlds (*.zip)")
+        if not path:
+            return
+
+        def done(target) -> None:
+            self.runner.status(f"Added the world {target.name} to {inst.name}")
+            self.reload()
+        self.runner.run(lambda p: worldlib.import_world(Path(path), inst, p), on_done=done)
+
     def update_buttons(self) -> None:
         has, running = bool(self.inst), self.running()
         w = self.selected_world()
         self.running_note.setVisible(has and running)
         self.saves_btn.setEnabled(has)
+        self.add_btn.setEnabled(has)
         self.backups_btn.setEnabled(has)
         self.play_btn.setEnabled(w is not None and not running and self.play is not None)
         self.play_btn.setVisible(self.play is not None)

@@ -139,6 +139,9 @@ class GameLogView(QWidget):
         self.copy_btn = QPushButton("Copy All")
         self.copy_btn.setToolTip("Copy the log (or just what's selected), e.g. to paste into Discord or a bug report")
         self.copy_btn.clicked.connect(self.copy)
+        self.share_btn = QPushButton("Share Log…")
+        self.share_btn.setToolTip("Get a link to this log for a friend or a bug report. You see what's uploaded first.")
+        self.share_btn.clicked.connect(self.share)
         self.open_btn = QPushButton("Open File")
         self.open_btn.clicked.connect(lambda: self._open(self.current_path()))
         self.show_btn = QPushButton("Show in Folder")
@@ -151,8 +154,12 @@ class GameLogView(QWidget):
         layout.addLayout(find)  # the log picker sits in the Logs tab's top row, beside the switch
         layout.addWidget(self.text, 1)
         layout.addWidget(self.empty, 1)
-        layout.addWidget(flow_row(self.copy_btn, self.open_btn, self.show_btn, self.follow,
-                                  self.problems))
+        ticks = QWidget()  # these two stay together when the row wraps
+        tl = QHBoxLayout(ticks)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.addWidget(self.follow)
+        tl.addWidget(self.problems)
+        layout.addWidget(flow_row(self.copy_btn, self.share_btn, self.open_btn, self.show_btn, ticks))
         self.timer = QTimer(self)
         self.timer.setInterval(400)
         self.timer.timeout.connect(self.poll)
@@ -241,7 +248,7 @@ class GameLogView(QWidget):
     def _show_empty(self, empty: bool) -> None:
         self.text.setVisible(not empty)
         self.empty.setVisible(empty)
-        for w in (self.copy_btn, self.open_btn, self.show_btn, self.search, self.prev_btn, self.next_btn,
+        for w in (self.copy_btn, self.share_btn, self.open_btn, self.show_btn, self.search, self.prev_btn, self.next_btn,
                   self.follow, self.problems):
             w.setEnabled(not empty)
         if empty:
@@ -378,6 +385,11 @@ class GameLogView(QWidget):
         self.copy_btn.setText("Copied")
         QTimer.singleShot(1500, lambda: self.copy_btn.setText(
             "Copy" if self.text.textCursor().hasSelection() else "Copy All"))
+
+    def share(self) -> None:
+        """The whole log, even when only its problems are showing."""
+        from .sharelog import share
+        self._share_dialog = share(self.app, "\n".join(self.lines), self.window())
 
     @staticmethod
     def _open(path: Path | None) -> None:

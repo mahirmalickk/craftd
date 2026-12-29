@@ -8,9 +8,12 @@ import threading
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QProgressBar, QPushButton, QVBoxLayout
 
+from .. import preflight
 from ..core import Craftd
 from ..instances import Instance
 from ..launch import GameProcess, LaunchError
+from ..log import log
+from .widgets import can_minimize
 from .workers import Runner
 
 
@@ -29,14 +32,17 @@ class LaunchDialog(QDialog):
     """Checks the game files, Java and the sign-in, then starts Minecraft and closes by itself."""
 
     def __init__(self, app: Craftd, runner: Runner, inst: Instance, parent=None, account: str | None = None,
-                 join: tuple[str, str] | None = None):
+                 join: tuple[str, str] | None = None, check: bool = False, turned_off: set[str] = frozenset()):
+        """check: look the mods over first (1.9.0). If something would stop the game, this closes with `problems`."""
         super().__init__(parent)
         self.app, self.inst = app, inst
+        self.problems: list = []
         self.game: GameProcess | None = None
         self.error: str | None = None
         self.needs_sign_in = False
         self.cancel = threading.Event()
         self.setWindowTitle(f"Launching {inst.name}")
+        can_minimize(self)
         self.setMinimumWidth(600)
         heading = QLabel(f"Launching {inst.name}")
         heading.setObjectName("DialogTitle")
@@ -68,9 +74,19 @@ class LaunchDialog(QDialog):
         if join:
             what = "the world" if join[0] == "world" else "the server"
             self.note.setText(f"Minecraft {inst.game_version} · it opens {what} {join[1]} when it's ready.")
-        runner.run(lambda p: app.launcher.prepare(inst, progress=p, cancel=cancel, step=emit, account=account,
-                                                  join=join),
-                   on_done=self._ready, on_error=self._failed, progress=self._progress)
+
+        def work(progress):
+            if check:
+                try:
+                    found = preflight.look(app, inst, progress, turned_off)
+                except Exception:  # an odd jar must never keep a game from starting
+                    log.exception("The check before launch didn't work for %s", inst.name)
+                    found = []
+                if found:
+                    return found
+            return app.launcher.prepare(inst, progress=progress, cancel=cancel, step=emit, account=account, join=join)
+
+        runner.run(work, on_done=self._ready, on_error=self._failed, progress=self._progress)
 
     def _progress(self, text: str) -> None:
         if not self.cancel.is_set():
@@ -82,6 +98,10 @@ class LaunchDialog(QDialog):
 
     def _ready(self, plan) -> None:
         if self.cancel.is_set():
+            return
+        if isinstance(plan, list):
+            self.problems = plan
+            self.done(0)
             return
         try:
             self.game = self.app.launcher.start(plan)

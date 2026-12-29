@@ -119,6 +119,13 @@ def read_jar_metadata(path: Path) -> dict:
                     mods = data.get("mods") or [{}]
                     m = mods[0]
                     return {"id": m.get("modId"), "name": m.get("displayName"), "version": m.get("version")}
+            if "mcmod.info" in names:  # Forge mods for Minecraft 1.12.2 and older
+                data = json.loads(zf.read("mcmod.info").decode("utf-8", "replace"), strict=False)
+                mods = data.get("modList") if isinstance(data, dict) else data
+                m = next((m for m in mods or [] if isinstance(m, dict)), {})
+                version = m.get("version")
+                return {"id": m.get("modid"), "name": m.get("name"),
+                        "version": None if version and "$" in str(version) else version}  # "${version}": never filled in
     except (zipfile.BadZipFile, OSError, ValueError, KeyError, tomllib.TOMLDecodeError):
         pass
     return {}

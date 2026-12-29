@@ -13,6 +13,17 @@ from craftd.paths import prism_instance_dirs  # noqa: E402
 from craftd.settings import Settings  # noqa: E402
 
 
+def wait(cond, timeout=20):
+    import time
+    end = time.time() + timeout
+    while time.time() < end:
+        qapp().processEvents()
+        if cond():
+            return
+        time.sleep(0.01)
+    raise AssertionError("timed out")
+
+
 def qapp():
     return QApplication.instance() or QApplication([])
 
@@ -131,10 +142,14 @@ def test_clear_cache_button(app, setup_262, monkeypatch):
     app.cache.save()
     win = MainWindow(app)
     dlg = SettingsDialog(app, win.themer, win)
-    assert dlg.cache_form.rowCount() >= 1
+    panel = dlg.storage_panel
+    panel.measure()
+    wait(lambda: not panel.busy)
+    assert [i.key for i in panel.chosen()] == ["cache"]
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
-    dlg._clear_cache()
-    assert dlg.cache_form.rowCount() == 0 and dlg.cache_total.text() == "The cache is empty."
+    panel.clean_up()
+    wait(lambda: not panel.busy and "Done" in panel.result.text())
+    assert app.cache_usage() == [] and not panel.nothing.isHidden()
     dlg.reject()
 
 

@@ -127,6 +127,7 @@ class _JarDrop(QObject):
 class ModsTab(QWidget):
     mods_changed = Signal()
     packs_changed = Signal()  # resource packs or shaders added from the Add from Modrinth window
+    updates_changed = Signal(str)  # this instance's updates were looked up or installed (1.9.0: its badge)
 
     def __init__(self, app: Craftd, runner: Runner):
         super().__init__()
@@ -226,7 +227,7 @@ class ModsTab(QWidget):
         self.inst = inst
         self.issues = []
         self.problems.hide()
-        self.updates = {}
+        self.updates = self.app.updates.mods(inst.id) if inst else {}  # found in the background (1.9.0)
         self.update_btn.hide()
         self.table.clear_checks()
         self.table.set_mods([])
@@ -237,6 +238,19 @@ class ModsTab(QWidget):
         self.export_btn.setEnabled(False)  # once the mods are in
         if inst:
             self.reload()
+
+    def use_updates(self) -> None:
+        """The background check found (or lost) updates for this instance."""
+        found = self.app.updates.mods(self.inst.id) if self.inst else {}
+        if found != self.updates and not (self.inst and self._from_a_modpack() and self.updates):
+            self.updates = found
+            if self.mods:
+                self._fill(self.inst, self.mods)
+
+    def _from_a_modpack(self) -> bool:
+        """Its badge is about the modpack, not about its mods one by one."""
+        from ..packupdate import load_record
+        return load_record(self.inst) is not None
 
     def retheme(self) -> None:
         if self.inst and self.mods:
@@ -308,6 +322,12 @@ class ModsTab(QWidget):
         if not self.inst or inst.id != self.inst.id:
             return  # the user switched instances while we were scanning
         self.mods = mods
+        here = {m.sha1 for m in mods}
+        self.updates = {sha1: v for sha1, v in self.updates.items() if sha1 in here}
+        self.update_btn.setText(f"Update All ({len(self.updates)})")
+        self.update_btn.setVisible(bool(self.updates))
+        if self.app.updates.keep_only(inst, here):  # updated or removed since
+            self.updates_changed.emit(inst.id)
         self.export_btn.setEnabled(bool(mods))
         self.table.set_mods(mods)
         bad_files = {}
@@ -503,6 +523,7 @@ class ModsTab(QWidget):
             self.mods_changed.emit()
             if done:
                 self.runner.status("Updated: " + ", ".join(done))
+                self.app.notify("installs", f"Updated {len(done)} mod{'' if len(done) == 1 else 's'}", inst.name)
 
         self.runner.run(work, on_done=finished)
 
@@ -529,9 +550,12 @@ class ModsTab(QWidget):
         inst, mods = self.inst, list(self.mods)
 
         def done(updates):
+            if not self.inst or self.inst.id != inst.id:
+                return  # another instance was picked meanwhile
             self.updates = updates
-            self.update_btn.setText(f"Update All ({len(updates)})")
-            self.update_btn.setVisible(bool(updates))
+            if not self._from_a_modpack():
+                self.app.updates.put(inst, updates)
+                self.updates_changed.emit(inst.id)
             self._fill(inst, self.mods)
             self.runner.status(f"{len(updates)} update(s) available" if updates else "Everything is up to date")
 
@@ -553,7 +577,10 @@ class _PackSection(QWidget):
         self.heading.setObjectName("SectionLabel")
         self.count = QLabel()
         self.count.setObjectName("Muted")
-        self.add_btn = QPushButton("Add from Modrinth…")
+        both = getattr(tab.app.client, "has_curseforge", False)
+        self.add_btn = QPushButton("Browse…" if both else "Add from Modrinth…")
+        if both:
+            self.add_btn.setToolTip(f"Find {kind.plural} on Modrinth or CurseForge")
         self.add_btn.setProperty("primary", True)
         self.add_btn.clicked.connect(lambda: tab.browse(kind.key))
         self.file_btn = QPushButton("Add File…")
@@ -725,9 +752,10 @@ class _PackSection(QWidget):
 
 
 class PacksTab(QWidget):
-    """Resource packs and shaders in the selected instance: add (Modrinth or a file), open the folder, remove."""
+    """Resource packs and shaders in the selected instance: add (Modrinth, CurseForge or a file), open the folder, remove."""
 
     mods_changed = Signal()  # Iris + Sodium were added
+    packs_changed = Signal()  # packs or worlds were added
     _manual = _offer_manual
 
     def __init__(self, app: Craftd, runner: Runner):
@@ -828,6 +856,8 @@ class PacksTab(QWidget):
         dialog.exec()
         if dialog.changed:
             self.mods_changed.emit()
+        if dialog.packs_changed:
+            self.packs_changed.emit()
         self.reload()
 
 
@@ -1421,7 +1451,11 @@ class CrashTab(QWidget):
         self.rescan_btn = QPushButton("Rescan")
         self.rescan_btn.clicked.connect(self.refresh)
         buttons = QHBoxLayout()
+        self.share_btn = QPushButton("Share Report…")
+        self.share_btn.setToolTip("Get a link to this report for a friend or a bug report. You see what's uploaded first.")
+        self.share_btn.clicked.connect(self._share_report)
         buttons.addWidget(self.open_btn)
+        buttons.addWidget(self.share_btn)
         buttons.addWidget(self.rescan_btn)
         buttons.addStretch(1)
 
@@ -1503,6 +1537,18 @@ class CrashTab(QWidget):
                                  "".join(f"<li>{escape(s)}</li>" for s in diag.suggestions) + "</ul>")
         self.excerpt.setText(diag.excerpt or "(no single error line found)")
         self.excerpt.setFont(theme.mono_font())
+
+    def _share_report(self) -> None:
+        from ..gamelog import Log4jText, read
+        from .sharelog import share
+        if not (self.diag and self.diag.source):
+            return
+        try:
+            text = Log4jText().feed(read(self.diag.source)[0])
+        except (OSError, EOFError) as exc:
+            QMessageBox.warning(self, "Craftd", f"Couldn't read the report: {exc}")
+            return
+        self._share_dialog = share(self.app, text, self.window())
 
     def _open_report(self) -> None:
         if self.diag and self.diag.source:

@@ -26,12 +26,15 @@ from .dialogs import (
     ShareDialog,
 )
 from ..launch import can_launch, run_post_exit
+from ..preflight import state_of
+from ..updates import CHECK_EVERY
+from .notify import Notifier
 from .play import CrashedDialog, LaunchDialog
 from .logtab import LogsTab
 from .worldtabs import NotesTab, ScreenshotsTab, WorldsTab
 from .tabs import CarryOverTab, CrashTab, ModsTab, PacksTab
 from .theme import ThemeManager
-from .grid import (ENTRY_ROLE, ICON_ROLE, PIN_ROLE, PLAY_ROLE, PLAYED_ROLE, SUBTITLE_ROLE, InstanceGrid, default_folder_icon,
+from .grid import (ENTRY_ROLE, ICON_ROLE, PIN_ROLE, PLAY_ROLE, PLAYED_ROLE, SUBTITLE_ROLE, UPDATES_ROLE, InstanceGrid, default_folder_icon,
                    default_instance_icon, icon_from_data, icon_from_file, icon_from_pixmap)
 from .widgets import BADGE_ROLE, ElidedLabel, FittedLabel, SearchBox
 from .workers import Runner, discard
@@ -58,6 +61,13 @@ class MainWindow(QMainWindow):
         self.ready_counts: dict[str, int] = {}
         self.runner = Runner(self.statusBar().showMessage, self._error)
         self.running: dict = {}  # instance id -> GameProcess (games Craftd started)
+        self._launched_with: dict[str, str] = {}  # instance id -> its mods when it started (preflight.state_of)
+        self.notifier = Notifier(self)
+        app.notify = self.notifier
+        self._stop_looking = threading.Event()  # closing: stop checking instances for updates
+        self._looking = False
+        self._update_timer = QTimer(self, interval=CHECK_EVERY * 1000)
+        self._update_timer.timeout.connect(self.look_for_updates)
         self.logos = None  # downloads web logos for linked modpacks (CurseForge), made when first needed
         self._logo_timer = QTimer(self, singleShot=True, interval=300)  # logos arriving together: one refresh
         self._logo_timer.timeout.connect(lambda: self.refresh_instances(select_id=self._current_id))
@@ -144,6 +154,8 @@ class MainWindow(QMainWindow):
         # 1.6.2: worlds and servers, screenshots, notes
         running = lambda inst: inst.id in self.running  # noqa: E731
         self.worlds_tab = WorldsTab(app, self.runner, running)
+        self.worlds_tab.added_elsewhere.connect(self.mods_tab.reload)
+        self.worlds_tab.added_elsewhere.connect(self.packs_tab.reload)
         self.worlds_tab.play = self.play_world  # ▶ Play a world / ▶ Join a server (1.6.3)
         self.shots_tab = ScreenshotsTab(app, self.runner, running)
         self.notes_tab = NotesTab(app, self.runner, running)
@@ -158,9 +170,12 @@ class MainWindow(QMainWindow):
         self.tabs.currentChanged.connect(self._tab_changed)
         self.themer.changed.connect(self._retheme)
         self.mods_tab.mods_changed.connect(lambda: setattr(self.carry_tab, "detected_for", None))
+        self.mods_tab.updates_changed.connect(self._show_updates)
         self.carry_tab.mods_changed.connect(self.mods_tab.reload)
         self.carry_tab.mods_changed.connect(self.packs_tab.reload)  # packs can come along too
         self.mods_tab.packs_changed.connect(self.packs_tab.reload)
+        for tab in (self.mods_tab, self.packs_tab):  # a world was added there: the Worlds tab looks again when it's shown
+            tab.packs_changed.connect(lambda: setattr(self.worlds_tab, "loaded_for", None))
         self.mods_tab.mods_changed.connect(self.packs_tab.reload)  # Iris added or removed
         self.packs_tab.mods_changed.connect(self.mods_tab.reload)
         self.packs_tab.mods_changed.connect(lambda: setattr(self.carry_tab, "detected_for", None))
@@ -549,11 +564,13 @@ class MainWindow(QMainWindow):
             if kind == "instance":
                 item.setData(Qt.ItemDataRole.UserRole, obj.id)
                 item.setData(BADGE_ROLE, self.ready_counts.get(obj.id, 0))
+                item.setData(UPDATES_ROLE, self.app.updates.count(obj.id))
                 item.setData(ICON_ROLE, self.instance_pixmap(obj, size))
                 played = self.played_text(obj)
                 item.setToolTip(f"{obj.name}\nMinecraft {obj.summary}" +
                                 (f" · {obj.launcher_label}" if obj.linked else " · Craftd only") + f"\n{played}" +
-                                ("\nPinned to the top" if pinned(obj.id) else ""))
+                                ("\nPinned to the top" if pinned(obj.id) else "") +
+                                (f"\n{news}" if (news := self.app.updates.text(obj.id)) else ""))
                 item.setData(PIN_ROLE, pinned(obj.id))
                 running = obj.id in self.running
                 bits = [f"{obj.loader_label} {obj.game_version}"]
@@ -688,12 +705,15 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Craftd", f"{why}\n\nFor now, play {inst.name} in "
                                     f"{inst.launcher_label if inst.kind == 'prism' else 'Prism'}.")
             return
-        dlg = LaunchDialog(self.app, self.runner, inst, self, account=account, join=join)
-        ok = dlg.exec()
+        dlg, ok = self._check_and_launch(inst, account, join)
+        if dlg is None:
+            return
         if dlg.game:
             self.running[inst.id] = dlg.game
+            self._launched_with[inst.id] = state_of(inst)
             self.app.activity.started(inst.id, dlg.game.started)
             self._game_timer.start()
+            self._update_discord()
             if self.app.settings.open_log_on_launch:  # watch it start (Settings → General → Launching)
                 if self.current() is None or self.current().id != inst.id:  # Play Last / a card's ▶
                     self.refresh_instances(select_id=inst.id)
@@ -709,6 +729,33 @@ class MainWindow(QMainWindow):
         elif ok and dlg.needs_sign_in:
             self.open_settings("Accounts")
             self.update_account_button()
+
+    def _check_and_launch(self, inst: Instance, account: str | None, join: tuple[str, str] | None):
+        """The Launch window, with the check before launch first (1.9.0). Returns (the window, exec()'s answer), or
+        (None, 0) if you decided not to launch after all."""
+        from .problems import ProblemsDialog
+        checks = self.app.launch_checks
+        check = self.app.settings.check_mods_before_launch and checks.needed(inst)
+        changed, turned_off = False, set()
+        while True:
+            dlg = LaunchDialog(self.app, self.runner, inst, self, account=account, join=join, check=check,
+                               turned_off=turned_off)
+            ok = dlg.exec()
+            answer = None
+            if dlg.problems:
+                ask = ProblemsDialog(self.app, self.runner, inst, dlg.problems, self)
+                answer = ask.exec()
+                changed = changed or ask.changed
+                turned_off |= ask.turned_off
+                if answer == ProblemsDialog.ANYWAY:
+                    checks.remember(inst, "anyway")
+                    check = False
+                if answer in (ProblemsDialog.ANYWAY, ProblemsDialog.AGAIN):
+                    continue
+            if changed and self.current() and self.current().id == inst.id:
+                self.mods_tab.reload()
+                self.carry_tab.detected_for = None
+            return (None, 0) if answer is not None else (dlg, ok)
 
     def stop_game(self, inst: Instance) -> None:
         game = self.running.get(inst.id)
@@ -733,10 +780,15 @@ class MainWindow(QMainWindow):
             inst = game.plan.inst
             self._update_launch_button()
             self._games_changed()
+            self._update_discord()
+            mods = self._launched_with.pop(inst_id, None)
+            if code == 0 and mods:  # it ran fine with these mods: no need to check them again
+                self.app.launch_checks.remember(inst, "good", mods)
             if code == 0 or game.stopped_by_user:
                 self.statusBar().showMessage(f"Minecraft closed ({inst.name}, {played}).", 10000)
                 continue
             self.statusBar().showMessage(f"Minecraft closed with an error ({inst.name}, exit code {code}).")
+            self.notifier("crashes", f"{inst.name} crashed", "Open Craftd to see what went wrong.")
             choice = CrashedDialog(game, code, self).exec()
             if choice == CrashedDialog.CRASH_HELP:
                 self.refresh_instances(select_id=inst_id)
@@ -747,6 +799,16 @@ class MainWindow(QMainWindow):
         if not self.running:
             self._game_timer.stop()
         self._update_playtime()  # counts up while a game runs
+
+    def _update_discord(self) -> None:
+        """Settings → General → Discord: the game started last, or nothing."""
+        games = self.running.values() if self.app.settings.discord_status else []
+        game = max(games, key=lambda g: g.started, default=None)
+        if game is None:
+            self.app.discord.clear()
+        else:
+            inst = game.plan.inst
+            self.app.discord.show(inst.name, f"{inst.loader_label} {inst.game_version}", game.started)
 
     def show_folder(self, folder_id: str | None) -> None:
         """Show what's in a sidebar folder (None: back to all instances). The selected instance stays on screen."""
@@ -1212,6 +1274,8 @@ class MainWindow(QMainWindow):
         if dlg.updated is not None:
             self.statusBar().showMessage(f"Updated {inst.name} to {rec.name} "
                                          f"{(load_record(dlg.updated) or rec).version}", 8000)
+            self.app.updates.forget(inst.id)
+            self._show_updates(inst.id)
 
     def _find_old_modpacks(self) -> None:
         """Modpacks installed before 1.6.4 have no record of where they came from: look for their .mrpack in the
@@ -1450,6 +1514,46 @@ class MainWindow(QMainWindow):
             self.start_setup()
         else:
             self.update_tour_notice()
+        self._update_timer.start()  # and again every few hours while Craftd is open
+        QTimer.singleShot(2500, self.look_for_updates)  # once the window has settled
+
+    # ---- updates (1.9.0) -----------------------------------------------------------------------------------------
+    def look_for_updates(self) -> None:
+        """Check every instance for updates in the background, for the badges on their tiles."""
+        if self._looking or not self.app.settings.check_updates_on_start:
+            return
+        self._looking = True
+        app, stop = self.app, self._stop_looking
+
+        def done(more):
+            self._looking = False
+            if stop.is_set():
+                return
+            for inst in self.app.manager.list():
+                self._show_updates(inst.id)
+            names = [i.name for i in self.app.manager.list() if i.id in more]
+            if names:
+                shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+                self.notifier("updates", "Updates are ready", shown)
+
+        def failed(_message):
+            self._looking = False
+
+        self.runner.run(lambda _p: app.updates.look_everywhere(app, stop), on_done=done, on_error=failed,
+                        progress=lambda _t: None)
+
+    def _show_updates(self, inst_id: str) -> None:
+        """Put an instance's update badge on its tile (without rebuilding the grid), and its updates in the Mods tab."""
+        for row in range(self.list.count()):
+            item = self.list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == inst_id and item.data(ENTRY_ROLE)[0] == "instance":
+                news = self.app.updates.text(inst_id)
+                tip = [line for line in item.toolTip().split("\n") if not line.endswith((" is available", " mod update",
+                                                                                         " mod updates"))]
+                item.setToolTip("\n".join(tip + ([news] if news else [])))
+                item.setData(UPDATES_ROLE, self.app.updates.count(inst_id))
+        if self.current() and self.current().id == inst_id:
+            self.mods_tab.use_updates()
 
     def start_setup(self) -> None:
         from .setup import SetupCover
@@ -1548,6 +1652,7 @@ class MainWindow(QMainWindow):
                 total = sum(self.ready_counts.values())
                 self.refresh_instances()
                 self.statusBar().showMessage(f"{total} waitlisted mod(s) now have builds — see the Carry Over tab", 15000)
+                self.notifier("updates", "Your waitlist has news", f"{total} waitlisted mod(s) now have builds.")
                 cur = self.current()
                 if cur and cur.id in ready_by_id:
                     self.carry_tab.show_ready(ready_by_id[cur.id])
@@ -1572,6 +1677,7 @@ class MainWindow(QMainWindow):
                 self.statusBar().setVisible(s.status_bar)
                 self.shell.settings_changed()
                 self.set_sidebar_side(self.layout_side(), save=False)
+            self._update_discord()  # turned on or off while a game runs
             self.update_import_notice()  # a launcher folder may have been set
             self.carry_tab.set_instance(self.current())  # new Carry Over defaults show right away
             self.carry_tab.detected_for = None
@@ -1669,9 +1775,13 @@ class MainWindow(QMainWindow):
             self.cover.window_closing()
         self.notes_tab.save()
         self._game_timer.stop()  # a running game keeps going: it doesn't need Craftd
+        self._update_timer.stop()
+        self._stop_looking.set()
+        self.notifier.hide_now()
         for inst_id, game in list(self.running.items()):  # count its playtime up to now
             self.app.activity.finished(inst_id, game.started)
         self.running.clear()
+        self.app.discord.close()
         self.runner.wait(5000)
         super().closeEvent(event)
 

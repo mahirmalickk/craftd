@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout
 from .. import packupdate
 from ..core import Craftd
 from ..instances import Instance
+from .widgets import can_minimize
 from .workers import Runner
 
 MAX_NAMES = 8
@@ -47,6 +48,7 @@ class UpdateModpackDialog(QDialog):
         self._ticket = 0
         self.cache = app.home / "cache" / "modpacks"
         self.setWindowTitle(f"Update Modpack: {inst.name}")
+        can_minimize(self)
         self.setMinimumWidth(680)
 
         self.heading = QLabel(f"Update {rec.name}")
@@ -253,6 +255,7 @@ class UpdateModpackDialog(QDialog):
         self.bar.setFormat("Done")
         target = self.target() or {}
         self.heading.setText(f"Updated to {self.rec.name} {target.get('version_number', '')}".strip())
+        self.app.notify("installs", f"Updated {inst.name}", "It's ready to play.")
         self.status.setText("Done. The old files are in the instance's craftd-update-backup folder if you need them.")
         self.cancel_btn.hide()
         self.update_btn.setText("Done")

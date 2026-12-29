@@ -307,8 +307,7 @@ def prune_automatic(inst, world: World, keep: int = 3) -> list[Path]:
 
 
 def restore(backup_path: Path, inst, progress: Progress = _noop, suffix: str = " (restored)") -> Path:
-    """Unzip a backup as a new world next to the others ("<name> (restored)"); nothing is overwritten.
-    Also adds a world from any zip (suffix ""): one with level.dat at the top, or in a single folder."""
+    """Unzip a backup as a new world next to the others ("<name> (restored)"); nothing is overwritten."""
     import zipfile
     saves = inst.game_dir / "saves"
     saves.mkdir(parents=True, exist_ok=True)
@@ -359,7 +358,87 @@ def import_world(src: Path, inst, progress: Progress = _noop) -> Path:
         progress(f"Copying {src.name}…")
         shutil.copytree(src, target, ignore=shutil.ignore_patterns("session.lock"))
         return target
-    return restore(src, inst, progress, suffix="")
+    return import_zip(src, inst, progress)[0]
+
+
+MOST_WORLDS = 20  # in one zip
+
+
+def import_zip(src: Path, inst, progress: Progress = _noop, name: str = "") -> list[Path]:
+    """Add the world in a zip (or each of them, when a download has several). Maps are zipped in all kinds of ways: the
+    world at the top, in a folder, or in a folder inside a folder next to a read-me. name: for a world at the top."""
+    import zipfile
+    saves = inst.game_dir / "saves"
+    saves.mkdir(parents=True, exist_ok=True)
+    try:
+        zf = zipfile.ZipFile(src)
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"{src.name} isn't a zip file that can be opened.") from exc
+    with zf:
+        files = [(i.filename.replace("\\", "/"), i) for i in zf.infolist() if not i.is_dir()]
+        if any(n.startswith("/") or ".." in n.split("/") or ":" in n for n, _ in files):
+            raise ValueError("This zip has unsafe file paths in it.")
+        files = [(n, i) for n, i in files if not n.startswith("__MACOSX/") and not n.endswith("/")]
+        roots = sorted({n[:-len("level.dat")] for n, _ in files if n == "level.dat" or n.endswith("/level.dat")})
+        roots = [r for r in roots if not any(r != other and r.startswith(other) for other in roots)]  # not one inside another
+        if not roots:
+            raise ValueError("This zip isn't a world (there's no level.dat in it).")
+        if len(roots) > MOST_WORLDS:
+            raise ValueError(f"This zip has {len(roots)} worlds in it. Unzip it and add the ones you want.")
+        made: list[Path] = []
+        for root in roots:
+            wanted = root.rstrip("/").rsplit("/", 1)[-1] or name or src.stem
+            target = _free_folder(saves, wanted)
+            tmp = saves / (target.name + ".craftd-restoring")
+            shutil.rmtree(tmp, ignore_errors=True)
+            progress(f"Unpacking {target.name}…")
+            try:
+                for n, info in files:
+                    rel = n[len(root):] if n.startswith(root) else ""
+                    if not rel or rel == "session.lock":
+                        continue
+                    dest = tmp / rel
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info) as s, open(dest, "wb") as out:
+                        shutil.copyfileobj(s, out)
+                tmp.rename(target)
+            except (OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:  # damaged, or has a password
+                shutil.rmtree(tmp, ignore_errors=True)
+                if isinstance(exc, OSError):
+                    raise
+                raise ValueError(f"{src.name} is damaged or can't be unpacked: {exc}") from exc
+            made.append(target)
+    return made
+
+
+# ---- where a downloaded world came from (1.9.0) ------------------------------------------------------------------------
+SOURCE_FILE = "craftd-source.json"  # inside the world's folder: a world can't be recognized once it's been played
+
+
+def remember_source(world: Path, project_id: str, version_id: str = "") -> None:
+    import json
+    try:
+        (world / SOURCE_FILE).write_text(json.dumps({"project": project_id, "version": version_id}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def downloaded(inst) -> set[str]:
+    """Project ids of the downloaded worlds this instance still has."""
+    import json
+    out = set()
+    try:
+        folders = [f for f in (inst.game_dir / "saves").iterdir() if f.is_dir()]
+    except OSError:
+        return out
+    for f in folders:
+        try:
+            pid = json.loads((f / SOURCE_FILE).read_text(encoding="utf-8")).get("project")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(pid, str):
+            out.add(pid)
+    return out
 
 
 def backup_all(inst, reason: str, progress: Progress = _noop, keep: int = 3) -> list[Path]:

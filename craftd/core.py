@@ -35,7 +35,7 @@ class Craftd:
         self.scanner = ModScanner(self.client, self.cache)
         self.installer = Installer(self.client, self.scanner, self.cache)
         self.packs = PackInstaller(self.client, self.cache)  # resource packs and shaders
-        self.order = VersionOrder()
+        self.order = self.packs.order = VersionOrder()
         self.carry = CarryOver(self.manager, self.scanner, self.installer, self.order)
         self.game_versions: list[dict] = []
         self._load_cached_versions()
@@ -55,6 +55,15 @@ class Craftd:
         self.activity = Activity(self.home)  # playtime, last played, pins (1.6.1)
         from .instance_settings import InstanceSettingsStore
         self.instance_settings = InstanceSettingsStore(self.home)  # each instance's own settings (1.6.3)
+        from .preflight import LaunchChecks
+        from .updates import Updates
+        self.launch_checks = LaunchChecks(self.home)  # mods that ran fine, so they aren't checked again (1.9.0)
+        self.updates = Updates(self.home)  # which instances have updates (1.9.0)
+        self.notify = lambda kind, title, text: False  # the window shows Windows notifications (gui/notify.py)
+        from .logshare import LogShare
+        self.log_share = LogShare()  # Logs → Share Log… (mclo.gs)
+        from .discord import DiscordStatus
+        self.discord = DiscordStatus()  # what you're playing, once it's turned on in Settings (1.9.0)
         from .skins import SkinLibrary, SkinService
         self.skins = SkinLibrary(self.home)  # the skin library (Settings → Skins)
         self.skin_service = SkinService(self)  # your Minecraft skin and cape
@@ -70,7 +79,8 @@ class Craftd:
         self.packs.stable_first = s.stable_first
         if hasattr(self.client, "configure_network"):
             self.client.configure_network(s.proxy, s.proxy_host, s.proxy_port, s.timeout)
-        for part in (getattr(self, "auth", None), getattr(self, "games", None)):
+        for part in (getattr(self, "auth", None), getattr(self, "games", None),
+                     getattr(self, "log_share", None)):
             if hasattr(part, "configure_network"):
                 part.configure_network(s.proxy, s.proxy_host, s.proxy_port, s.timeout)
 
@@ -142,7 +152,8 @@ class Craftd:
                    "game_versions.json": "Minecraft version list",
                    "fit-check": "Leftover build checks",
                    "modpacks": "Downloaded modpack files",
-                   "skins": "Account skins (for the face icons)"}
+                   "skins": "Account skins (for the face icons)",
+                   "updates.json": "Mod updates found"}
 
     def cache_usage(self) -> list[tuple[str, int]]:
         """(description, bytes) for each thing in the cache folder that exists."""
@@ -166,6 +177,7 @@ class Craftd:
                 path.unlink(missing_ok=True)
         self.cache.hashes.clear()
         self.cache.projects.clear()
+        self.updates.clear()
         self.client.forget_searches()
 
     @property

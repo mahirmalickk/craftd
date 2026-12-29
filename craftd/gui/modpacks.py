@@ -372,7 +372,8 @@ class ModpacksDialog(QDialog):
             return dest
 
         dialog = ModpackInstallDialog(app, self.runner, name or hit.get("title") or "modpack", get_pack, name or None,
-                                      icon=self.icons.pixmaps.get(hit.get("icon_url")), parent=self,
+                                      icon=self.icons.pixmaps.get(hit.get("icon_url")),
+                                      parent=self.parentWidget() or self,  # so both hide when Craftd is minimized
                                       origin=version)
         dialog.exec()
         if dialog.installed:

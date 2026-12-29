@@ -23,6 +23,9 @@ class ManualFile:
     author: str = ""
     replaces: Path | None = None  # an update: the old jar to delete once the new one is in
     disabled: bool = False  # put it in turned off (an update of a turned-off mod)
+    world_for: object | None = None  # a world: unpacked into this instance instead of copied (1.9.0)
+    project_id: str = ""
+    unpacked: bool = False
 
     @property
     def dest(self) -> Path:
@@ -30,6 +33,8 @@ class ManualFile:
 
     @property
     def done(self) -> bool:
+        if self.world_for is not None:
+            return self.unpacked
         base = self.folder / self.filename
         return base.is_file() or base.with_name(base.name + ".disabled").is_file()
 
@@ -56,6 +61,12 @@ def matches(item: ManualFile, path: Path) -> bool:
 
 
 def place(item: ManualFile, src: Path) -> None:
+    if item.world_for is not None:
+        from .worlds import import_zip, remember_source
+        for world in import_zip(src, item.world_for, name=item.title):
+            remember_source(world, item.project_id)
+        item.unpacked = True
+        return
     item.folder.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, item.dest)
     if item.replaces and item.replaces.resolve() != item.dest.resolve():

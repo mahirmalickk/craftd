@@ -2,6 +2,40 @@
 
 All notable changes to Craftd. Newest first.
 
+## [1.9.0] - 2026-12-28 · Checks, badges and CurseForge worlds
+
+### Added
+- **A check before launch.** Craftd looks your mods over first, and if something would stop the game it says so before it
+  crashes, with a button for each problem: add a missing mod (and what that one needs), change one to a version that
+  fits, turn on one that's only off, or turn off one that can't run. **Fix All and Launch** does the lot, except turning
+  mods off: that can remove a mod's blocks from your worlds, so it's always your click. Mods the game already ran fine
+  with aren't checked again. Settings → General → Launching turns it off
+- **Update badges.** Instances with updates get a small green block with an arrow and how many. Craftd looks in the
+  background when it starts and every few hours. An instance made from a modpack gets one when the pack itself has a
+  newer version. Pick the instance and **Update All** is ready in its Mods tab
+- **Settings → Storage** shows what Craftd uses on this computer, the biggest instances, and what can go: Minecraft
+  versions no instance uses, old logs and crash reports, the cache, and world backups older than 30 days (those go to
+  the Recycle Bin, never a world's newest one, and only if you tick them)
+- **Windows notifications** when mods or a modpack finished installing, when Minecraft crashed, and when updates are
+  ready. Only while Craftd is minimized or behind another window. Each one can be turned off in Settings → General
+- **Forge for Minecraft 1.6 to 1.12.2 launches**, so older modpacks like RLCraft can be played from Craftd. Old mods show
+  their real names too
+- **Resource packs, shaders and worlds from CurseForge.** The **Modrinth | CurseForge** switch is on every tab of Add Mods,
+  with CurseForge's own categories, and there's a **Worlds** tab. Worlds for an older Minecraft are fine (Minecraft
+  updates them when you open them); ones for a newer version are hidden, because opening those would break them
+- **+ Add World…** in the Worlds tab: from CurseForge, or a zip on your computer
+- **Share Log…** in the Logs tab (and **Share Report…** in Crash Help) uploads a log to mclo.gs and copies the link. You see
+  exactly what's uploaded first, with your user name in folder names, IP addresses and sign-in details taken out. You can
+  delete it from the site again while that window is open
+- **Discord status**: friends see the instance's name, its version and how long you've played. Off until you turn it on
+  in Settings → General, which also says whether Discord was found
+
+### Changed
+- **The download and install windows have a minimize button.** It minimizes all of Craftd, and Windows tells you when it's
+  done
+- Packs & Shaders: **Add from Modrinth…** is **Browse…** when Craftd has a CurseForge key
+- A world zip with a read-me or an extra folder around the world works now, and so does one with several worlds
+
 ## [1.8.3] - 2026-12-27 · Blocky everything
 
 ### Changed

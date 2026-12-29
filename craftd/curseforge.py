@@ -36,6 +36,7 @@ PROJECT_TYPES = {CLASS_MODS: "mod", CLASS_MODPACKS: "modpack", CLASS_RESOURCEPAC
                  CLASS_SHADERS: "shader", CLASS_WORLDS: "world"}
 CLASS_FOR_TYPE = {v: k for k, v in PROJECT_TYPES.items()}
 FOLDER_FOR_CLASS = {CLASS_MODS: "mods", CLASS_RESOURCEPACKS: "resourcepacks", CLASS_SHADERS: "shaderpacks"}
+CLASS_SLUGS = {"resourcepack": "texture-packs", "shader": "shaders", "world": "worlds"}  # their names in the API
 LOADER_TYPES = {"forge": 1, "fabric": 4, "quilt": 5, "neoforge": 6}  # CurseForge's ModLoaderType
 LOADER_NAMES = {"Forge": "forge", "Fabric": "fabric", "Quilt": "quilt", "NeoForge": "neoforge"}
 RELEASE_TYPES = {1: "release", 2: "beta", 3: "alpha"}
@@ -253,6 +254,8 @@ class CurseForgeClient:
                                      "User-Agent": f"mahirmalickk/craftd/{__version__} (github.com/mahirmalickk)"})
         self._mods: dict[int, dict] = {}  # raw mods seen, for allowModDistribution and page links
         self._categories: dict[int, dict[str, int]] = {}  # classId -> {lower-case name: category id}
+        self._names: dict[int, list[str]] = {}  # classId -> its categories as CurseForge writes them
+        self._classes: dict[str, int] | None = None  # slug -> class id, as CurseForge says
 
     def configure_network(self, proxy: str = "system", host: str = "", port: int = 8080, timeout: float = 20) -> None:
         self.timeout = timeout
@@ -352,7 +355,7 @@ class CurseForgeClient:
     # ---- Craftd's shapes ------------------------------------------------------------------------------------
     def search(self, query: str, loaders: list[str], game_version: str | None, limit: int = 30, offset: int = 0,
                index: str | None = None, category: str | None = None, project_type: str = "mod") -> dict:
-        params = {"gameId": GAME_MINECRAFT, "classId": CLASS_FOR_TYPE.get(project_type, CLASS_MODS),
+        params = {"gameId": GAME_MINECRAFT, "classId": self.class_id(project_type),
                   "pageSize": min(limit, PAGE_MAX), "index": offset, "sortOrder": "desc",
                   "sortField": SORT_FIELDS.get(index or ("relevance" if query else "downloads"), 2)}
         if query:
@@ -376,16 +379,51 @@ class CurseForgeClient:
         total = min((data.get("pagination") or {}).get("totalCount", len(hits)), 10000)
         return {"hits": hits, "total_hits": total}
 
-    def category_id(self, slug: str, class_id: int = CLASS_MODS) -> int | None:
-        """CurseForge's id for one of Craftd's category chips (None: search them all)."""
+    def class_id(self, project_type: str) -> int:
+        """CurseForge's number for a kind of project. Mods and modpacks are in its documentation; the others are asked
+        for once, with the usual numbers when it doesn't answer."""
+        usual = CLASS_FOR_TYPE.get(project_type, CLASS_MODS)
+        slug = CLASS_SLUGS.get(project_type)
+        if not slug:
+            return usual
+        if self._classes is None:
+            try:
+                rows = self._request("GET", "/v1/categories", params={"gameId": GAME_MINECRAFT, "classesOnly": "true"})
+            except CurseForgeError:
+                return usual
+            self._classes = {c["slug"]: c["id"] for c in (rows or {}).get("data") or [] if c.get("slug") and c.get("id")}
+        found = self._classes.get(slug, usual)
+        PROJECT_TYPES.setdefault(found, project_type)
+        return found
+
+    def _load_categories(self, class_id: int) -> bool:
         if class_id not in self._categories:
             try:
                 rows = self._request("GET", "/v1/categories", params={"gameId": GAME_MINECRAFT, "classId": class_id})
             except CurseForgeError:
-                return None
-            self._categories[class_id] = {(c.get("name") or "").lower(): c["id"] for c in (rows or {}).get("data") or []}
+                return False
+            rows = [c for c in (rows or {}).get("data") or [] if c.get("name") and not c.get("isClass")]
+            self._categories[class_id] = {c["name"].lower(): c["id"] for c in rows}
+            self._names[class_id] = [c["name"] for c in rows]
+        return True
+
+    def category_names(self, project_type: str) -> list[str]:
+        """The categories CurseForge has for resource packs, shaders or worlds: sizes first (16x, 32x…), then A to Z."""
+        class_id = self.class_id(project_type)
+        if not self._load_categories(class_id):
+            return []
+
+        def order(name: str):
+            size = re.match(r"(\d+)x", name)
+            return (0, int(size.group(1)), "") if size else (1, 0, name.lower())
+        return sorted(dict.fromkeys(self._names[class_id]), key=order)
+
+    def category_id(self, slug: str, class_id: int = CLASS_MODS) -> int | None:
+        """CurseForge's id for one of Craftd's category chips, or for a category by its own name (None: search all)."""
+        if not self._load_categories(class_id):
+            return None
         names = self._categories[class_id]
-        return next((names[n.lower()] for n in CATEGORY_NAMES.get(slug, []) if n.lower() in names), None)
+        return next((names[n.lower()] for n in CATEGORY_NAMES.get(slug, [slug]) if n.lower() in names), None)
 
     def project(self, pid: str) -> dict | None:
         mod = self.mod(mod_number(pid))

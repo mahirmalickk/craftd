@@ -49,7 +49,8 @@ py -m venv .venv
 ```
 ✅ *Checkpoint:* ends with `Successfully installed ...`, no red `ERROR`.
 
-**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `615 passed`. The tests never use the real
+**4. (Optional) Run the tests:** `.venv\Scripts\python -m pytest -q` → `701 passed, 4 skipped` on Windows (four
+Discord tests only run on macOS and Linux). The tests never use the real
 CurseForge, even when you have a key.
 
 **4b. (Optional) CurseForge (1.7.0):** CurseForge mods and modpacks need a CurseForge API key (from
@@ -115,7 +116,7 @@ pip install -r requirements.txt
 ```bash
 pytest -q
 ```
-✅ *Checkpoint:* `615 passed`. The tests use a fake Modrinth, Mojang and Microsoft/Xbox/Minecraft servers, so they don't need internet.
+✅ *Checkpoint:* `701 passed, 4 skipped` on Windows. The tests use a fake Modrinth, Mojang and Microsoft/Xbox/Minecraft servers, so they don't need internet.
 
 **5. Start Craftd**
 ```bash
@@ -212,7 +213,7 @@ On an instance's **Mods** tab, click **Add from Modrinth…** (**Add Mods…** w
 - Click **+ Add** on any card to queue it. Click a card to see its description and pick a specific version
   (the recommended one is the newest stable release).
 - **Install N mods** installs the queue plus anything those mods require.
-- **Modrinth | CurseForge** (1.7.0, top right of the Mods tab): search CurseForge instead. The queue keeps mods from
+- **Modrinth | CurseForge** (1.7.0, top right): search CurseForge instead. The queue keeps mods from
   both, and Install installs them all. CurseForge results show the author and a **CurseForge ↗** link.
   Some CurseForge authors only allow downloads from their website: those open in a **Download from CurseForge**
   window instead. Click **Open Page**, download the file there, and Craftd picks it up from your Downloads folder by
@@ -240,17 +241,22 @@ Iris needs a specific Sodium), **Change Version** says so and asks before you in
 
 ## Resource packs and shaders
 
-**Add from Modrinth** has three tabs: **Mods | Resource Packs | Shaders**. They work the same way (search, sort,
-category chips, a queue), and each tab keeps its own queue. Resource packs go in the instance's `resourcepacks` folder
+The same window has tabs for **Mods | Resource Packs | Shaders**, and **Worlds** when Craftd has a CurseForge key. They
+work the same way (search, sort, category chips, a queue), each tab keeps its own queue, and the **Modrinth | CurseForge**
+switch is on all of them except Worlds, which only CurseForge has (1.9.0). Resource packs go in the instance's `resourcepacks` folder
 and shaders in `shaderpacks`. Only packs made for the instance's Minecraft version are shown.
 
 **Shaders need Iris** (on Fabric, Quilt and NeoForge; Oculus on Forge). If the instance doesn't have it, the Shaders
 tab offers **Also Install Iris + Sodium**. Iris doesn't start without Sodium, so both are added. In Minecraft, pick a
 shader under **Options → Video Settings → Shader Packs**.
 
-The **Packs & Shaders** tab lists what an instance has, with **Add from Modrinth…**, **Add File…** (or drag `.zip`
+The **Packs & Shaders** tab lists what an instance has, with **Browse…** (**Add from Modrinth…** without a CurseForge key), **Add File…** (or drag `.zip`
 files onto the list) and **Open Folder**. Each pack has a **trash can**; select several (click rows, Shift-click for a
 range) to **Remove** them together. Right-click a pack for **Show in Folder**. Unzipped pack folders are listed too. Vanilla instances can use resource packs; shaders need a mod loader.
+
+**Worlds from CurseForge** (1.9.0) are unpacked into the instance's `saves` folder. A world made for an older Minecraft
+works: the game updates it when you open it. Worlds for a newer version are hidden, since opening one would break it.
+**+ Add World…** in the Worlds tab opens the list, or adds a world from a zip on your computer.
 
 ## Modpacks
 
@@ -413,7 +419,9 @@ time, sign in under **Settings → Accounts**. Craftd then:
 4. for NeoForge or Forge, the first time you launch a loader build: downloads its **official installer** from
    `maven.neoforged.net` or `maven.minecraftforge.net` (checked against its SHA-1) and runs it, without its window,
    with Mojang's Java. It builds the loader's files into Craftd's game folder, and later launches reuse them (the
-   installer's log is in `game/loaders/`). NeoForge and Forge for Minecraft 1.13 and newer are supported,
+   installer's log is in `game/loaders/`). Forge for Minecraft 1.6 to 1.12.2 (like RLCraft) has nothing to build:
+   Craftd takes Forge's jar out of the official installer and gets its libraries from Forge's and Mojang's servers.
+   (Forge for 1.6.4 to 1.7.2 can crash with Java 8 unless the instance also has the LegacyJavaFixer mod),
 5. starts Minecraft in the instance's folder, so its saves, settings and logs stay with the instance.
 
 The Launch window shows one bar from 0 to 100% and closes when the game starts. While it runs, the button says
@@ -433,6 +441,18 @@ traces) in red. Long lines wrap to the window. It opens by itself when a game st
 turns that off). Search it, show **Only Problems**, copy it,
 or open the file. The list at the top switches between Craftd's last launch and Minecraft's own `latest.log` and older
 logs in the instance's `logs` folder.
+
+**Share Log…** (1.9.0) uploads the log to [mclo.gs](https://mclo.gs), a free site for Minecraft logs, and copies the link.
+Nothing is sent until you click **Upload and Copy Link** in a window that shows exactly what will be. Your user name in
+folder names, IP addresses and sign-in details are taken out first. Anyone with the link can read the log. **Delete From
+Site** removes it again, while that window is open; otherwise the site deletes it 90 days after someone last opened it.
+
+### Discord status
+
+**Settings → General → Show what I'm playing on Discord** (1.9.0, off until you tick it) shows "Playing Craftd" with the
+instance's name, its version and the time played. Discord's app has to be open on the same computer. The line under the checkbox
+says whether Craftd found it. It goes away when the
+game or Craftd closes.
 
 ### Instance Settings, Launch As and joining a world
 
@@ -553,7 +573,7 @@ Click **⚙ Settings** at the bottom of the sidebar. Pages are listed on the lef
 | **Memory** | Maximum and minimum memory for Minecraft (4 GB / 512 MB by default), with how much this computer has |
 | **Mods** | Stable builds first (recommended) or newest even if beta · Install required dependencies automatically · Hide installed mods in **Add from Modrinth** |
 | **Carry Over** | What the Carry Over tab ticks by default: jars not on Modrinth, packs, mod settings, options & server list |
-| **Storage** | What the cache holds and how big it is · **Clear Cache** (instances, mods, settings and waitlists are never touched) |
+| **Storage** | What Craftd uses on this computer, the biggest instances, and **Clean Up**: Minecraft versions no instance uses, old logs, the cache, and old world backups (to the Recycle Bin). Worlds, mods and settings are never touched |
 | **Network** | Proxy: system settings (default), none, or an HTTP proxy · request timeout · **Test Connection**. Only Craftd's own Modrinth downloads use these |
 | **Guide** | Start the guide, jump to one part of it, or run the first-start setup again |
 | **About** | Version, credits, the font license, and **Open Log Folder** (`craftd.log`, to attach to bug reports) |
@@ -638,6 +658,9 @@ craftd/
   java.py         Java runtimes from Mojang (the official launcher's), per Minecraft version
   modloader.py    Fabric and Quilt for launching: their official profiles and Maven libraries
   forge.py        NeoForge and Forge for launching: their official installers, run once per build
+  oldforge.py     Forge for Minecraft 1.6 to 1.12.2, put in place without its installer's window (1.9.0)
+  discord.py      What you're playing on Discord, through its app on this computer (1.9.0)
+  logshare.py     Share Log: hides what's private, uploads to mclo.gs, deletes again (1.9.0)
   skins.py        Skins: the library (skins/), Mojang's skin and cape service, Steve/Alex from the game
   activity.py     Playtime, last played, pins and notes (activity.json)
   launch.py       Launching: the command line from the version JSON, natives, Quick Play, commands, the running game
@@ -646,10 +669,13 @@ craftd/
   folders.py      Sidebar folders and custom icons (folders.json, icons/)
   mods.py         Mod folder scanning, jar fingerprinting, the hash cache, jar metadata
   installer.py    Install with dependencies, update, remove, enable/disable
-  packs.py        Resource packs and shaders: what's installed, installing from Modrinth, Iris/Oculus
+  packs.py        Resource packs, shaders and worlds: what's installed, installing them, Iris/Oculus
   sync.py         Carry Over: source suggestion, detection, waitlist  ← the core feature
   compat.py       Compatibility check: reads mod metadata, version ranges, conflicts
   crash.py        Crash Help: explains crash reports and failed starts
+  preflight.py    the check before launch: what would stop the game, and a fix for each problem
+  updates.py      which instances have updates (the green badges)
+  storage.py      what Craftd uses on this computer, and what can be cleaned up
   extras.py       Carry Over for packs, config, options.txt and servers.dat (with backups)
   firststart.py   The first-start setup: finding other launchers' instances, and moving mods to the newest Minecraft
   core.py         Wires everything together
@@ -668,7 +694,7 @@ craftd/
                   checkboxes and radio buttons (their pictures and the text boxes' are in assets/ui, drawn by
                   tools/make_field_art.py); setup.py the first-start setup and reveal.py its animation;
                   guide.py the guide; cover.py what both of them are built on
-tests/            Fake Modrinth + fake sign-in servers + 615 tests (engine and GUI)
+tests/            Fake Modrinth + fake sign-in servers + 705 tests (engine and GUI)
 ```
 Craftd's data (instances list, settings, cache, waitlists) lives in `%APPDATA%\Craftd` on Windows and
 `~/Library/Application Support/Craftd` on macOS. Set `CRAFTD_HOME` to use a different folder.
@@ -699,10 +725,11 @@ point); `tools/make_icon.py` and `tools/make_pixel_extras.py` rebuild the icons 
 - ✅ Modpack updates, Export List, dropping files on the window, desktop shortcuts (1.6.4)
 - ✅ CurseForge as a second source: mods and modpacks (1.7.0)
 - ✅ A first-start setup, a guide, and Minecraft-style buttons (1.8.0)
+- ✅ A check before launch, update badges, storage cleanup, notifications, Discord status, log sharing, old Forge, and
+  CurseForge packs, shaders and worlds (1.9.0)
 - Update notifications for new Craftd versions
 
 **Later**
-- CurseForge resource packs, shaders and worlds
 - An optional auto mode: carry over without asking whenever every mod is Ready
 - A macOS app (`Craftd.app`); for now macOS runs from source
 

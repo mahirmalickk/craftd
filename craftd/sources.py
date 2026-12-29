@@ -82,6 +82,10 @@ class Sources:
             return self._cf().changelog(version)
         return version.get("changelog") or ""
 
+    def categories_cf(self, project_type: str) -> list[str]:
+        """CurseForge's own categories for resource packs, shaders or worlds."""
+        return self._cf().category_names(project_type)
+
     REMEMBER_SECONDS, REMEMBER_MOST = 300, 60
 
     def search(self, *args, source: str = "modrinth", **kwargs) -> dict:

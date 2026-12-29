@@ -21,6 +21,7 @@ from .widgets import BADGE_ROLE
 
 ENTRY_ROLE = Qt.ItemDataRole.UserRole + 40  # ("instance", id) or ("folder", id)
 ICON_ROLE = Qt.ItemDataRole.UserRole + 41  # QPixmap at the tile's icon size
+UPDATES_ROLE = Qt.ItemDataRole.UserRole + 46  # how many updates the instance has (1.9.0)
 SUBTITLE_ROLE = Qt.ItemDataRole.UserRole + 42  # cards: the line under the name ("Fabric 26.3", "3 instances")
 PLAY_ROLE = Qt.ItemDataRole.UserRole + 43  # cards: "play", "stop", or "" (a folder, or can't be launched here)
 PIN_ROLE = Qt.ItemDataRole.UserRole + 44  # pinned to the top (1.6.1): a little pin in the corner
@@ -167,6 +168,33 @@ def icon_from_file(path: Path | None, size: int) -> QPixmap | None:
     return _remembered(("file", str(path), st.st_size, st.st_mtime_ns, size), make)
 
 
+UPDATE_ARROW = ["..#..", ".###.", "#####", "..#..", "..#.."]
+
+
+def draw_updates(painter: QPainter, icon: QRect, count: int, font: QFont, past: int = 10) -> QRect:
+    """The green block with an arrow and the number of updates, at the icon's bottom-right corner (1.9.0). past: how
+    far it sticks out to the right."""
+    fm = QFontMetrics(font)
+    text = str(count) if count < 100 else "99+"
+    a = max(2, round(fm.height() / 8))  # the arrow's pixels grow with Large text
+    h = max(5 * a + 10, fm.height() + 2)
+    w = 5 * a + fm.horizontalAdvance(text) + 14
+    b = QRect(icon.right() + 1 + past - w, icon.bottom() + 2 - h, w, h)
+    frames.draw_block(painter, b, "green")
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    x, y = b.left() + 5, b.top() + (h - 5 * a) // 2
+    for row, line in enumerate(UPDATE_ARROW):
+        for col, ch in enumerate(line):
+            if ch == "#":
+                painter.fillRect(x + col * a, y + row * a, a, a, QColor("#ffffff"))
+    painter.setFont(font)
+    painter.setPen(QColor("#ffffff"))
+    painter.drawText(QRect(x + 5 * a + 2, b.top(), b.right() - x - 5 * a - 5, h), Qt.AlignmentFlag.AlignCenter, text)
+    painter.restore()
+    return b
+
+
 class TileDelegate(QStyledItemDelegate):
     """One tile: icon on top, name under it (up to 2 lines, then "…"), an "N ready" dot for the waitlist."""
 
@@ -226,6 +254,9 @@ class TileDelegate(QStyledItemDelegate):
             painter.setFont(font)
             painter.setPen(QColor(theme.color("on_accent")))
             painter.drawText(dot, Qt.AlignmentFlag.AlignCenter, label)
+        if index.data(UPDATES_ROLE) and icon_size:
+            icon = QRect(r.left() + (r.width() - icon_size) // 2, top, icon_size, icon_size)
+            draw_updates(painter, icon, index.data(UPDATES_ROLE), self._font(option.font))
 
         font = self._font(option.font)
         fm = QFontMetrics(font)
@@ -271,6 +302,10 @@ class CardDelegate(QStyledItemDelegate):
             painter.drawPixmap(x, r.center().y() - icon // 2, pm)
         if index.data(PIN_ROLE):
             draw_pin(painter, r.left() + 4, r.top() + 4, 2)
+        if index.data(UPDATES_ROLE) and icon:
+            small = QFont(option.font)
+            small.setPixelSize(max(10, int(theme.px("base") * 0.85)))
+            draw_updates(painter, QRect(x, r.center().y() - icon // 2, icon, icon), index.data(UPDATES_ROLE), small, 4)
         x += icon + 12
         play = index.data(PLAY_ROLE) or ""
         right = (self.play_rect(option.rect).left() - 10) if play else r.right() - 12

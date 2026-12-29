@@ -132,6 +132,52 @@ class FakeMojang:
             {f"net.minecraftforge:forge:{mc}-{build}:client":
              f"net/minecraftforge/forge/{mc}-{build}/forge-{mc}-{build}-client.jar"}, flags)
 
+    def add_old_forge(self, mc: str, build: str, slug: str | None = None, new_style: bool = False,
+                      corrupt: bool = False) -> None:
+        """Forge for 1.12.2 and older, shaped like the real installers: "versionInfo" with Forge's jar inside, or (1.12.2
+        builds 2851 and up) a version.json and a maven folder."""
+        forge = "https://maven.minecraftforge.net/"
+        slug = slug or f"{mc}-{build}"
+        coords = f"net.minecraftforge:forge:{slug}"
+        jar = f"forge-universal:{slug}".encode()
+        args = ("--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory} --assetsDir "
+                "${assets_root} --assetIndex ${assets_index_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} "
+                "--userType ${user_type} --tweakClass net.minecraftforge.fml.common.launcher.FMLTweaker")
+        info = {"id": f"{mc}-forge{slug}", "type": "release", "minecraftArguments": args, "inheritsFrom": mc, "jar": mc,
+                "mainClass": "net.minecraft.launchwrapper.Launch", "logging": {}}
+        rel = f"net/minecraftforge/forge/{slug}/forge-{slug}.jar"
+        wrapper = self._maven_jar("https://libraries.minecraft.net/", "net.minecraft:launchwrapper:1.12", sidecar=True)
+        akka = self._maven_jar(forge, "com.typesafe.akka:akka-actor_2.11:2.3.3", sidecar=False)
+        self._maven_jar(forge, "org.scala-lang.plugins:scala-continuations-library_2.11:1.0.2", sidecar=False)
+        if new_style:
+            def lib(name, info_, repo):
+                return {"name": name, "downloads": {"artifact": {
+                    "path": info_["rel"], "url": repo + info_["rel"], "sha1": info_["sha1"], "size": info_["size"]}}}
+            info["libraries"] = [
+                {"name": coords, "downloads": {"artifact": {"path": rel, "url": "", "size": len(jar),
+                                                            "sha1": "0" * 40 if corrupt else sha1(jar)}}},
+                lib("net.minecraft:launchwrapper:1.12", wrapper, "https://libraries.minecraft.net/"),
+                lib("com.typesafe.akka:akka-actor_2.11:2.3.3", akka, forge)]
+            files = {"install_profile.json": json.dumps({
+                "spec": 0, "version": info["id"], "json": "/version.json", "path": coords, "minecraft": mc, "data": {},
+                "processors": [], "libraries": []}), "version.json": json.dumps(info), "maven/" + rel: jar}
+        else:
+            info["libraries"] = [
+                {"name": coords, "url": "http://files.minecraftforge.net/maven/"},  # its old address
+                {"name": "net.minecraft:launchwrapper:1.12", "serverreq": True},
+                {"name": "org.jline:jline:3.5.1", "url": forge, "checksums": ["1" * 40], "serverreq": True, "clientreq": False},
+                {"name": "com.typesafe.akka:akka-actor_2.11:2.3.3", "url": forge, "checksums": [akka["sha1"], "2" * 40],
+                 "serverreq": True, "clientreq": True},
+                {"name": "org.scala-lang.plugins:scala-continuations-library_2.11:1.0.2", "url": forge, "clientreq": True},
+                {"name": "com.mojang:brigadier:1.0", "serverreq": True}]  # Minecraft has this very one already
+            files = {"install_profile.json": json.dumps({
+                "install": {"path": coords, "filePath": f"forge-{slug}-universal.jar", "minecraft": mc, "target": info["id"]},
+                "versionInfo": info}), f"forge-{slug}-universal.jar": jar}
+        installer = zip_of(files)
+        url = f"{forge}net/minecraftforge/forge/{slug}/forge-{slug}-installer.jar"
+        self.files[url] = installer
+        self.files[url + ".sha1"] = sha1(installer).encode()
+
     def _maven_jar(self, repo: str, name: str, sidecar: bool) -> dict:
         """A library in a Maven repository; with a .sha1 file next to it, like real ones have."""
         group, artifact, version = name.split(":")[:3]

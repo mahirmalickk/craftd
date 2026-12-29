@@ -1,6 +1,7 @@
-"""Resource packs and shaders: what an instance has, installing them from Modrinth, removing them.
+"""Resource packs, shaders and worlds: what an instance has, installing them from Modrinth or CurseForge, removing them.
 
-Resource packs go in the instance's resourcepacks folder and shaders in shaderpacks, as .zip files.
+Resource packs go in the instance's resourcepacks folder and shaders in shaderpacks, as .zip files. Worlds (CurseForge
+only, 1.9.0) are unpacked into saves; one made for an older Minecraft works, one made for a newer version doesn't.
 Shaders only work with a shader mod: Iris (Fabric, Quilt, NeoForge; it needs Sodium) or Oculus (Forge).
 """
 
@@ -8,13 +9,17 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .installer import InstallReport
+from . import worlds
+from .curseforge import is_cf
+from .installer import InstallReport, manual_file
 from .instances import Instance
 from .modrinth import ModrinthClient, ModrinthError, primary_file
+from .versions import VersionOrder
 
 Progress = Callable[[str], None]
 
@@ -34,7 +39,8 @@ class PackKind:
 
 RESOURCE_PACKS = PackKind("resourcepack", "resourcepacks", "resource pack", "resource packs", ())
 SHADERS = PackKind("shader", "shaderpacks", "shader", "shaders", ("iris", "optifine"))  # Iris loads OptiFine-style packs
-KINDS = {k.key: k for k in (RESOURCE_PACKS, SHADERS)}
+WORLDS = PackKind("world", "saves", "world", "worlds", ())
+KINDS = {k.key: k for k in (RESOURCE_PACKS, SHADERS, WORLDS)}
 
 # Shader mods. Iris is on Fabric, Quilt and NeoForge; Oculus is the Forge port.
 IRIS, SODIUM, OCULUS = "iris", "sodium", "oculus"  # Modrinth slugs
@@ -127,9 +133,20 @@ class PackInstaller:
         self.client = client
         self.cache = cache  # a mods.HashCache: packs are hashed again only when they change
         self.stable_first = True  # Settings → Mods
+        self.order = VersionOrder()  # core.py puts its own here, which knows every version's date
+
+    def fits(self, inst: Instance, game_versions: list[str]) -> bool:
+        """Can a world for these Minecraft versions be opened here? Minecraft updates older worlds, not newer ones."""
+        return not game_versions or any(not self.order.newer(v, inst.game_version) for v in game_versions)
 
     def versions(self, inst: Instance, kind: PackKind, project_id: str) -> list[dict]:
-        return self.client.project_versions(project_id, list(kind.loaders) or None, [inst.game_version])
+        if kind is WORLDS:  # for this version first, then the ones for older versions
+            found = self.client.project_versions(project_id, None, None)
+            found = [v for v in found if self.fits(inst, v.get("game_versions") or [])]
+            return sorted(found, key=lambda v: inst.game_version not in (v.get("game_versions") or []))
+        # CurseForge files don't say which shader mod they're for
+        loaders = None if is_cf(project_id) else list(kind.loaders) or None
+        return self.client.project_versions(project_id, loaders, [inst.game_version])
 
     def resolve(self, inst: Instance, kind: PackKind, project_id: str) -> dict | None:
         versions = self.versions(inst, kind, project_id)
@@ -140,7 +157,10 @@ class PackInstaller:
         return next((v for v in versions if v.get("version_type") == "release"), versions[0])
 
     def installed_ids(self, inst: Instance, kind: PackKind) -> set[str]:
-        """Modrinth project ids of the .zip packs already in the instance (folders can't be looked up)."""
+        """Project ids (Modrinth's and CurseForge's) of the .zip packs already in the instance (folders can't be looked
+        up), and of the downloaded worlds."""
+        if kind is WORLDS:
+            return worlds.downloaded(inst)
         hashes = {}
         for p in installed(inst, kind):
             if p.path.is_file():
@@ -152,11 +172,22 @@ class PackInstaller:
             self.cache.save(if_changed=True)
         if not hashes:
             return set()
+        out: set[str] = set()
         try:
             found = self.client.versions_from_hashes(list(hashes))
+            out |= {v["project_id"] for v in found.values() if v.get("project_id")}
         except ModrinthError:
-            return set()
-        return {v["project_id"] for v in found.values() if v.get("project_id")}
+            pass
+        if getattr(self.client, "has_curseforge", False):
+            paths = {sha1: p.path for sha1, p in hashes.items()}
+            try:
+                prints = {sha1: self.cache.file_fingerprint(p) for sha1, p in paths.items()} if self.cache else None
+                if self.cache:
+                    self.cache.save(if_changed=True)
+                out |= {v["project_id"] for v in self.client.identify_cf(paths, prints).values()}
+            except (ModrinthError, OSError):
+                pass
+        return out
 
     def install(self, inst: Instance, kind: PackKind, queue: dict[str, dict | None], titles: dict[str, str],
                 progress: Progress = _noop) -> InstallReport:
@@ -173,6 +204,15 @@ class PackInstaller:
                     report.failed.append(f"{title}: no build for Minecraft {inst.game_version}")
                     continue
                 f = primary_file(version)
+                if not f.get("url"):  # its author only allows downloads from CurseForge's website
+                    item = manual_file(version, f, title, folder)
+                    if kind is WORLDS:
+                        item.world_for, item.project_id = inst, pid
+                    report.manual.append(item)
+                    continue
+                if kind is WORLDS:
+                    self._install_world(inst, pid, version, f, title, report, progress)
+                    continue
                 dest = folder / f["filename"]
                 if dest.exists():
                     report.skipped.append(title)
@@ -180,9 +220,26 @@ class PackInstaller:
                 progress(f"Downloading {title} {version.get('version_number', '')}…")
                 self.client.download(f["url"], dest, f.get("hashes", {}).get("sha1"))
                 report.installed.append(f"{title} {version.get('version_number', '')}".strip())
-            except ModrinthError as exc:
+            except (ModrinthError, OSError, ValueError) as exc:
                 report.failed.append(f"{title}: {exc}")
         return report
+
+    def _install_world(self, inst: Instance, pid: str, version: dict, f: dict, title: str, report: InstallReport,
+                       progress: Progress) -> None:
+        """Download a world, unpack it into saves, and throw the zip away."""
+        with tempfile.TemporaryDirectory(prefix="craftd-world-") as tmp:
+            src = Path(tmp) / "world.zip"
+            progress(f"Downloading {title}…")
+            self.client.download(f["url"], src, f.get("hashes", {}).get("sha1"))
+            for path in worlds.import_zip(src, inst, progress, name=title):
+                world = worlds.read_world(path, size=False)
+                if world is not None and world.version and self.order.newer(world.version, inst.game_version):
+                    shutil.rmtree(path, ignore_errors=True)  # its page said otherwise: opening it here would break it
+                    report.failed.append(f"{title}: it was last opened in Minecraft {world.version}, which is newer than "
+                                         f"{inst.game_version}")
+                    continue
+                worlds.remember_source(path, pid, version.get("id") or "")
+                report.installed.append(world.name if world is not None and world.readable else path.name)
 
     @staticmethod
     def install_shader_mod(installer, inst: Instance, progress: Progress = _noop) -> InstallReport:

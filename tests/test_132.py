@@ -7,7 +7,6 @@ import pytest
 
 from craftd.forge import FORGE_HOSTS, ForgeInstalls, installer_urls
 from craftd.launch import LaunchError
-from craftd.modloader import LoaderError
 from test_launch import fake_java, signed_in
 
 
@@ -79,17 +78,6 @@ def test_unknown_build_is_explained(app, tmp_path):
     app.settings.java_path = str(fake_java(tmp_path))
     with pytest.raises(LaunchError, match="Couldn't find the Forge 99.9.9 installer"):
         app.launcher.prepare(app.manager.create("F", "26.3", "forge", "99.9.9"))
-
-
-def test_old_forge_is_explained(app, mojang, tmp_path):
-    from fake_mojang import sha1, zip_of
-    jar = zip_of({"install_profile.json": json.dumps({"install": {"target": "1.12.2-forge"}, "versionInfo": {}})})
-    url = "https://maven.minecraftforge.net/net/minecraftforge/forge/1.12.2-14.23.5.2860/forge-1.12.2-14.23.5.2860-installer.jar"
-    mojang.files[url] = jar
-    mojang.files[url + ".sha1"] = sha1(jar).encode()
-    path = ForgeInstalls(app.games).installer("forge", "1.12.2", "14.23.5.2860", lambda m: None)
-    with pytest.raises(LoaderError, match="before Minecraft 1.13"):
-        ForgeInstalls.version_id(path, "Forge")
 
 
 def test_failing_installer_shows_why(app, mojang, tmp_path):

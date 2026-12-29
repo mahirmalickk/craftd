@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from functools import wraps
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import (QCheckBox, QHeaderView, QLabel, QLayout, QLineEdit, QSizePolicy, QStackedWidget, QStyle,
                                QStyledItemDelegate, QStyleOptionButton, QWidget)
@@ -15,6 +15,36 @@ NAME_ROLE = Qt.ItemDataRole.UserRole + 1
 SUMMARY_ROLE = Qt.ItemDataRole.UserRole + 2
 BADGE_ROLE = Qt.ItemDataRole.UserRole + 3
 KIND_ROLE = Qt.ItemDataRole.UserRole + 4
+
+
+class _MinimizeCraftd(QObject):
+    """See can_minimize()."""
+
+    def __init__(self, dialog, main):
+        super().__init__(dialog)
+        self.dialog, self.main = dialog, main
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.WindowStateChange and self.dialog.isMinimized():
+            QTimer.singleShot(0, self._minimize)
+        return False
+
+    def _minimize(self) -> None:
+        # the window itself stays as it is: Windows hides it together with Craftd, and shows it again with Craftd
+        self.dialog.setWindowState(self.dialog.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.main.showMinimized()
+
+
+def can_minimize(dialog) -> None:
+    """Give a window that takes a while (a download) a minimize button, which minimizes all of Craftd. The main window
+    can't be minimized while a window like that is open. Call it before the window is shown."""
+    main = dialog.parentWidget().window() if dialog.parentWidget() else None
+    if main is None:
+        return
+    W = Qt.WindowType
+    dialog.setWindowFlags(W.Dialog | W.WindowTitleHint | W.WindowSystemMenuHint | W.WindowMinimizeButtonHint
+                          | W.WindowCloseButtonHint)
+    dialog.installEventFilter(_MinimizeCraftd(dialog, main))
 
 
 def wrap_words(text: str, fm: QFontMetrics, width: int, sep: str = " ") -> list[str]:
@@ -149,10 +179,11 @@ class InstanceDelegate(QStyledItemDelegate):
 class FlowLayout(QLayout):
     """Lays out widgets left to right and wraps them onto new lines (for the category chips)."""
 
-    def __init__(self, parent=None, spacing: int = 6):
+    def __init__(self, parent=None, spacing: int = 6, right: bool = False):
         super().__init__(parent)
         self._items = []
         self._spacing = spacing
+        self._right = right  # against the right edge, and asking for room to be on one line
         self.setContentsMargins(0, 0, 0, 0)
 
     def addItem(self, item):
@@ -181,7 +212,10 @@ class FlowLayout(QLayout):
         self._layout(rect, dry=False)
 
     def sizeHint(self):
-        return self.minimumSize()
+        size = self.minimumSize()
+        if self._right and self._items:
+            size.setWidth(sum(i.sizeHint().width() for i in self._items) + self._spacing * (len(self._items) - 1) + 1)
+        return size
 
     def minimumSize(self):
         size = QSize()
@@ -191,22 +225,28 @@ class FlowLayout(QLayout):
 
     def _layout(self, rect, dry):
         x, y, line_h = rect.x(), rect.y(), 0
+        lines: list[list] = [[]]
         for item in self._items:
             hint = item.sizeHint()
             if x + hint.width() > rect.right() and line_h:
                 x, y, line_h = rect.x(), y + line_h + self._spacing, 0
-            if not dry:
-                item.setGeometry(QRect(QPoint(x, y), hint))
+                lines.append([])
+            lines[-1].append((item, QRect(QPoint(x, y), hint)))
             x += hint.width() + self._spacing
             line_h = max(line_h, hint.height())
+        if not dry:
+            for line in lines:
+                shift = max(rect.right() - line[-1][1].right(), 0) if self._right and line else 0
+                for item, place in line:
+                    item.setGeometry(place.translated(shift, 0))
         return y + line_h - rect.y()
 
 
-def flow_row(*widgets, spacing: int = 6) -> QWidget:
-    """A row of widgets that wraps onto the next line when the window is narrow."""
+def flow_row(*widgets, spacing: int = 6, right: bool = False) -> QWidget:
+    """A row of widgets that wraps onto the next line when the window is narrow. right: for the right end of a row."""
     row = QWidget()
     row.setObjectName("FlowRow")
-    lay = FlowLayout(row, spacing)
+    lay = FlowLayout(row, spacing, right)
     for wdg in widgets:
         lay.addWidget(wdg)
     return row

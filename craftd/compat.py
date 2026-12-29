@@ -4,6 +4,9 @@ Every mod jar carries metadata (fabric.mod.json, quilt.mod.json, neoforge.mods.t
 mods.toml) that says which Minecraft / loader versions it needs, which mods it
 requires, and which versions of other mods it breaks with. Modrinth doesn't expose
 those rules, so Craftd reads them from the files themselves.
+
+Forge for Minecraft 1.12.2 and older is different: it reads mcmod.info and never opens mods.toml. Some of those jars
+have a mods.toml anyway (a template, or left over from the 1.13 build) with rules that don't count, so it's ignored.
 """
 
 from __future__ import annotations
@@ -315,10 +318,31 @@ def _read_zip(zf: zipfile.ZipFile, file: str, loader: str, nested: bool, depth: 
     return metas
 
 
-def read_mods(path: Path, loader: str) -> list[ModMeta]:
-    """All mods inside one jar (including bundled ones), read with the instance's loader in mind."""
+def old_forge(loader: str, game_version: str) -> bool:
+    """Forge from before Minecraft 1.13, which doesn't read mods.toml."""
+    return loader == "forge" and game_version.startswith("1.") and \
+        tuple(int(n) for n in re.findall(r"\d+", game_version)[:2]) < (1, 13)
+
+
+def _read_old(zf: zipfile.ZipFile, file: str) -> list[ModMeta]:
+    """The mods in a jar for old Forge: which they are, without rules. (Theirs are in the code, and what mcmod.info says
+    about other mods is often wrong: that game never checks it.)"""
+    try:
+        data = json.loads(zf.read("mcmod.info").decode("utf-8", "replace"), strict=False)
+    except (KeyError, ValueError):
+        return []
+    mods = data.get("modList") if isinstance(data, dict) else data
+    return [ModMeta(mod_id=str(m["modid"]), name=str(m.get("name") or m["modid"]), version=str(m.get("version") or "0"),
+                    file=file, platform="forge")
+            for m in (mods if isinstance(mods, list) else []) if isinstance(m, dict) and m.get("modid")]
+
+
+def read_mods(path: Path, loader: str, game_version: str = "") -> list[ModMeta]:
+    """All mods inside one jar (including bundled ones), read the way the instance's loader does."""
     try:
         with zipfile.ZipFile(path) as zf:
+            if old_forge(loader, game_version):
+                return _read_old(zf, path.name)
             return _read_zip(zf, path.name, loader, False, 0)
     except (zipfile.BadZipFile, OSError):
         return []
@@ -332,6 +356,13 @@ class Issue:
     file: str  # its jar in the mods folder
     message: str
     fix: str | None = None
+    # 1.9.0, for the check before launch (preflight.py), which offers to fix it:
+    kind: str = ""  # "minecraft", "loader", "wrong loader", "missing", "version", "breaks" or "conflict"
+    needs: str = ""  # the other mod's id (what's missing, too old, or in the way)
+    other_file: str = ""  # the other mod's jar in the mods folder, if it's there
+    other_name: str = ""
+    pred: Pred | None = None  # the versions of it that this mod asks for (or breaks with)
+    nested: bool = False  # the mod with the problem is bundled inside `file`
 
 
 def environment(game_version: str, loader: str, loader_version: str | None) -> dict[str, str | None]:
@@ -360,13 +391,15 @@ def check(metas: list[ModMeta], game_version: str, loader: str, loader_version: 
     issues: list[Issue] = []
     seen: set[tuple[str, str]] = set()
 
-    def add(sev, meta, msg, fix=None):
+    def add(sev, meta, msg, fix=None, kind="", dep=None, other=None):
         key = (meta.file, msg)
         if key not in seen:
             seen.add(key)
             top = next((x for x in metas if x.file == meta.file and not x.nested), meta)
             name = meta.name if not meta.nested else f"{meta.name} (inside {top.name})"
-            issues.append(Issue(sev, name, meta.file, msg, fix))
+            issues.append(Issue(sev, name, meta.file, msg, fix, kind, ALIASES.get(dep.mod_id, dep.mod_id) if dep else "",
+                                other.file if other else "", other.name if other else "", dep.pred if dep else None,
+                                meta.nested))
 
     for meta in metas:
         for dep in meta.deps:  # (log-only entries have no deps, so they're never reported)
@@ -382,35 +415,37 @@ def check(metas: list[ModMeta], game_version: str, loader: str, loader_version: 
                     fix = (f"Install a build of {meta.name} made for Minecraft {game_version}." if did == "minecraft" else
                            f"Use a different build of {meta.name}, or change the {label} version in Edit Instance "
                            f"(right-click the instance).")
-                    add("error", meta, f"Needs {label} {describe(dep.pred)}, but this instance has {label} {have}.", fix)
+                    add("error", meta, f"Needs {label} {describe(dep.pred)}, but this instance has {label} {have}.", fix,
+                        "minecraft" if did == "minecraft" else "loader", dep)
                 elif dep.kind == "breaks" and dep.pred.matches(have):
                     add("error", meta, f"Doesn't work with {label} {have}.",
-                        f"Use a different build of {meta.name}, or change the {label} version in Edit Instance.")
+                        f"Use a different build of {meta.name}, or change the {label} version in Edit Instance.",
+                        "minecraft" if did == "minecraft" else "loader", dep)
                 continue
             other_loader = _loader_of(did)
             if other_loader and other_loader != loader:
                 if dep.kind == "required" and not (loader == "quilt" and other_loader == "fabric"):
                     add("error", meta, f"This is a {LOADER_NAMES.get(did, did)} mod, but this instance uses {loader_label}.",
-                        f"Remove it, or install the {loader_label} build of {meta.name} if one exists.")
+                        f"Remove it, or install the {loader_label} build of {meta.name} if one exists.", "wrong loader", dep)
                 continue
             other = installed.get(did)
             if dep.kind == "required":
                 if other is None:
                     add("error", meta, f"Needs “{did}”, which isn't installed.",
-                        f"Search Modrinth for “{did}” (Mods → Add from Modrinth).")
+                        f"Search Modrinth for “{did}” (Mods → Add from Modrinth).", "missing", dep)
                 elif not dep.pred.matches(other.version):
                     add("error", meta, f"Needs {other.name} {describe(dep.pred)}, but {other.version} is installed.",
-                        f"Install a matching version of {other.name}.")
+                        f"Install a matching version of {other.name}.", "version", dep, other)
             elif dep.kind == "optional" and other and dep.pred.constrained and not dep.pred.matches(other.version):
                 add("error", meta, f"Only works with {other.name} {describe(dep.pred)}, but {other.version} is installed.",
-                    f"Update or change the version of {other.name}.")
+                    f"Update or change the version of {other.name}.", "version", dep, other)
             elif dep.kind == "breaks" and other and dep.pred.matches(other.version):
                 add("error", meta, f"Doesn't work with {other.name} {other.version} "
                                    f"(it breaks with {describe(dep.pred)}).",
-                    f"Use a different version of {other.name} or {meta.name}, or remove one of them.")
+                    f"Use a different version of {other.name} or {meta.name}, or remove one of them.", "breaks", dep, other)
             elif dep.kind == "conflicts" and other and dep.pred.matches(other.version):
                 add("warning", meta, f"May cause problems with {other.name} {other.version}.",
-                    f"If you see glitches or crashes, try removing {other.name}.")
+                    f"If you see glitches or crashes, try removing {other.name}.", "conflict", dep, other)
     return sorted(issues, key=lambda i: (i.severity != "error", i.mod.lower()))
 
 
@@ -419,7 +454,7 @@ def check_files(files: list[Path], game_version: str, loader: str, loader_versio
     metas: list[ModMeta] = []
     for f in files:
         try:
-            metas += read_mods(f, loader)
+            metas += read_mods(f, loader, game_version)
         except Exception:  # one jar with odd metadata must never stop the check for the other 400
             import logging
             logging.getLogger("craftd").warning("Couldn't read the mod info in %s", f.name, exc_info=True)
@@ -448,7 +483,7 @@ def loaded_in_last_good_start(log: Path) -> dict[str, str]:
 def fits_environment(path: Path, game_version: str, loader: str, loader_version: str | None,
                      loader_label: str) -> list[Issue]:
     """Problems a single jar has with Minecraft/the loader itself (ignores other mods)."""
-    metas = [m for m in read_mods(path, loader) if not m.nested]
+    metas = [m for m in read_mods(path, loader, game_version) if not m.nested]
     issues = check(metas, game_version, loader, loader_version, loader_label)
     return [i for i in issues if i.message.startswith(("Needs Minecraft", f"Needs {loader_label}", "Doesn't work with "
                                                        + loader_label, "This is a"))]

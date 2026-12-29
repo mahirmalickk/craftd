@@ -12,8 +12,8 @@ do, with the official tools:
 3. Launch from that version JSON, merged on top of Minecraft's (same as Fabric and Quilt).
 
 The installer runs once per loader build; after that, launches reuse what it made (and work offline).
-NeoForge and Forge for Minecraft 1.13 and newer use this installer. Older Forge (1.12.2 and before) is different
-and isn't supported yet.
+NeoForge and Forge for Minecraft 1.13 and newer use this installer. Older Forge (1.12.2 and before) has nothing to
+build and its installer needs its window, so Craftd puts those in place itself: see oldforge.py.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from typing import Callable
 
 from .gamefiles import FileJob, GameFiles, GameFilesError
 from .modloader import LoaderError, maven_path
+from .oldforge import OldForge, is_old, read_installer
 
 FORGE_HOSTS = {"maven.neoforged.net", "maven.minecraftforge.net"}
 NAMES = {"neoforge": "NeoForge", "forge": "Forge"}
@@ -47,7 +48,9 @@ def installer_urls(loader: str, mc: str, build: str) -> list[str]:
         return [f"https://maven.neoforged.net/releases/net/neoforged/neoforge/{build}/neoforge-{build}-installer.jar"]
     if loader == "forge":
         base = "https://maven.minecraftforge.net/net/minecraftforge/forge"
-        slugs = [f"{mc}-{build}", f"{mc}-{build}-{mc}"]  # a few old builds have the Minecraft version twice
+        slugs = [f"{mc}-{build}"]
+        if mc.startswith("1."):  # some old builds have the Minecraft version twice, or as "mc172"
+            slugs += [f"{mc}-{build}-{mc}", f"{mc}-{build}-mc{mc.replace('.', '')}"]
         return [f"{base}/{s}/forge-{s}-installer.jar" for s in slugs]
     raise LoaderError(f"Not NeoForge or Forge: {loader}")
 
@@ -113,8 +116,6 @@ class ForgeInstalls:
                 profile = json.loads(zf.read("install_profile.json"))
         except (OSError, KeyError, ValueError, zipfile.BadZipFile) as exc:
             raise LoaderError(f"The {who} installer doesn't look right: {exc}") from exc
-        if "install" in profile and "spec" not in profile:
-            raise LoaderError(f"This {who} build is from before Minecraft 1.13, which Craftd can't launch yet.")
         vid = profile.get("version")
         if not vid or any(c in vid for c in "/\\") or ".." in vid:
             raise LoaderError(f"The {who} installer doesn't say what it installs.")
@@ -131,9 +132,16 @@ class ForgeInstalls:
                 step(1000, 1000)
             return profile
         installer = self.installer(loader, mc, build, progress, cancel)
-        version_id = self.version_id(installer, who)
         if step:
             step(100, 1000)
+        if loader == "forge" and is_old(*read_installer(installer)):
+            profile = OldForge(self.games).install(installer, mc, build, self.games.version_details(mc), progress,
+                                                   cancel, step)
+            self._installed(loader, mc, build, profile["id"])
+            if step:
+                step(1000, 1000)
+            return profile
+        version_id = self.version_id(installer, who)
         self._run(installer, java, who, build, mc, progress, cancel, step)
         path = self.games.versions_dir / version_id / f"{version_id}.json"
         try:
@@ -145,12 +153,15 @@ class ForgeInstalls:
         if missing:
             raise LoaderError(f"The {who} installer left out {len(missing)} file(s), e.g. {missing[0]}. "
                               f"See {self._log_path(loader, mc, build)}")
-        marker = self._marker(loader, mc, build)
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(json.dumps({"id": version_id, "installed": time.time()}), encoding="utf-8")
+        self._installed(loader, mc, build, version_id)
         if step:
             step(1000, 1000)
         return profile
+
+    def _installed(self, loader: str, mc: str, build: str, version_id: str) -> None:
+        marker = self._marker(loader, mc, build)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps({"id": version_id, "installed": time.time()}), encoding="utf-8")
 
     def _log_path(self, loader: str, mc: str, build: str) -> Path:
         return self._dir(loader, mc) / f"{build}-install.log"

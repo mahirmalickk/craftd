@@ -31,7 +31,7 @@ from ..modrinth import USER_AGENT
 from .. import packs as packlib
 from . import frames, theme
 from .blocks import INK
-from .widgets import ElidedLabel, FlowLayout, SearchBox, add_search, flow_row
+from .widgets import ElidedLabel, FlowLayout, SearchBox, add_search, can_minimize, flow_row
 from .workers import Runner
 
 SORTS = [("Relevance", "relevance"), ("Most downloaded", "downloads"), ("Most followed", "follows"),
@@ -48,13 +48,15 @@ SHADER_CATEGORIES = [("All", None), ("Realistic", "realistic"), ("Semi-realistic
                      ("Vanilla-like", "vanilla-like"), ("Fantasy", "fantasy"), ("Cartoon", "cartoon"),
                      ("Potato PC", "potato"), ("Low", "low"), ("Medium", "medium"), ("High", "high")]
 # tab order, and what each tab calls its things
-KINDS = ["mod", "resourcepack", "shader"]
+KINDS = ["mod", "resourcepack", "shader", "world"]  # worlds: CurseForge only (1.9.0)
 KIND_TEXT = {  # key: (tab, singular, plural)
     "mod": ("Mods", "mod", "mods"),
     "resourcepack": ("Resource Packs", "resource pack", "resource packs"),
     "shader": ("Shaders", "shader", "shaders"),
+    "world": ("Worlds", "world", "worlds"),
 }
-KIND_CATEGORIES = {"mod": CATEGORIES, "resourcepack": RESOURCE_PACK_CATEGORIES, "shader": SHADER_CATEGORIES}
+KIND_CATEGORIES = {"mod": CATEGORIES, "resourcepack": RESOURCE_PACK_CATEGORIES, "shader": SHADER_CATEGORIES,
+                   "world": [("All", None)]}
 LOADER_TAGS = {"fabric", "quilt", "forge", "neoforge", "iris", "optifine", "canvas", "vanilla", "minecraft"}
 HIT_ROLE = Qt.ItemDataRole.UserRole + 10
 
@@ -474,6 +476,8 @@ class DetailPanel(QFrame):
             label = f"{v.get('version_number')}  ·  {v.get('version_type', 'release')}  ·  {date}"
             if recommended and v["id"] == recommended["id"]:
                 label += "  (recommended)"
+            if self.browser.kind == "world" and v.get("game_versions"):  # often an older one, which is fine
+                label = f"{v['game_versions'][-1]}  ·  {label}"
             self.version.addItem(label, v)
         if not versions:
             self.version.addItem(f"No builds for {self.browser.target_text}", None)
@@ -574,12 +578,14 @@ class DetailPanel(QFrame):
 
 # ---- the dialog ---------------------------------------------------------------------------------
 class BrowseModsDialog(QDialog):
-    """Add from Modrinth, with a tab each for Mods, Resource Packs and Shaders. Each tab keeps its own queue."""
+    """Add from Modrinth or CurseForge, with a tab each for Mods, Resource Packs, Shaders and Worlds. Each tab keeps its
+    own queue."""
 
     PAGE_SIZE = 30
 
     def __init__(self, app: Craftd, runner: Runner, inst: Instance, parent=None, kind: str = "mod"):
         super().__init__(parent)
+        can_minimize(self)
         self.app, self.runner, self.inst = app, runner, inst
         if inst.loader == "vanilla" and kind == "mod":
             kind = "resourcepack"  # vanilla can't load mods
@@ -594,26 +600,28 @@ class BrowseModsDialog(QDialog):
         self.offset = 0
         self.loading = False
         self.changed = False          # mods changed (the Mods tab reloads)
-        self.packs_changed = False    # resource packs or shaders changed (the Packs tab reloads)
+        self.packs_changed = False    # resource packs, shaders or worlds changed (their tab reloads)
         self.has_shader_mod: bool | None = None  # Iris/Oculus in the instance; None until scanned
         self.notice_dismissed = False
         self._token = 0
         self.icons = IconLoader(app.home / "cache" / "icons", getattr(app.client, "session", None))
         self.icons.loaded.connect(lambda _url: self.list.viewport().update())
 
-        # tabs: Mods | Resource Packs | Shaders
+        # tabs: Mods | Resource Packs | Shaders | Worlds (Modrinth has no worlds, so those need a CurseForge key)
+        self.has_curseforge = bool(getattr(app.client, "has_curseforge", False))
+        self.cf_chips: dict[str, list[str]] = {}  # kind -> CurseForge's own categories, once they're known
         self.kind_tabs = QTabBar()
         self.kind_tabs.setObjectName("KindTabs")
         self.kind_tabs.setDocumentMode(True)
         self.kind_tabs.setExpanding(False)
-        for k in KINDS:
+        for k in KINDS if self.has_curseforge else KINDS[:3]:
             self.kind_tabs.addTab(KIND_TEXT[k][0])
         if inst.loader == "vanilla":
             self.kind_tabs.setTabEnabled(0, False)
             self.kind_tabs.setTabToolTip(0, "Vanilla Minecraft can't load mods.")
         self.kind_tabs.setCurrentIndex(KINDS.index(kind))
 
-        # where mods come from: Modrinth | CurseForge (mods only, and only with a CurseForge key)
+        # where it comes from: Modrinth | CurseForge (only with a CurseForge key)
         self.source = "modrinth"
         self.source_group = QButtonGroup(self)
         self.source_group.setExclusive(True)
@@ -766,7 +774,7 @@ class BrowseModsDialog(QDialog):
         self.kind_tabs.currentChanged.connect(self._kind_changed)
 
         self._load_installed("mod")  # also tells the Shaders tab whether Iris is there
-        for k in ("resourcepack", "shader"):
+        for k in ("resourcepack", "shader", "world"):
             self._load_installed(k)
         self._apply_kind()
         self.new_search()
@@ -790,9 +798,12 @@ class BrowseModsDialog(QDialog):
 
     @property
     def target_text(self) -> str:
-        """What results are filtered for: mods by loader too, resource packs only by Minecraft version."""
+        """What results are filtered for: mods by loader too, resource packs only by Minecraft version, and worlds not
+        at all (one for an older version works too)."""
         if self.kind == "mod":
             return self.inst.summary
+        if self.kind == "world":
+            return f"Minecraft {self.inst.game_version} or older"
         return f"Minecraft {self.inst.game_version}"
 
     @property
@@ -801,10 +812,10 @@ class BrowseModsDialog(QDialog):
 
     @property
     def searching_curseforge(self) -> bool:
-        return self.kind == "mod" and self.source == "curseforge"
+        return self.kind == "world" or self.source == "curseforge"
 
     def set_source(self, source: str) -> None:
-        if source == "curseforge" and not getattr(self.app.client, "has_curseforge", False):
+        if source == "curseforge" and not self.has_curseforge:
             source = "modrinth"
         self.source = source
         self.source_btns[source].setChecked(True)
@@ -823,25 +834,43 @@ class BrowseModsDialog(QDialog):
         inst, kind = self.inst, self.kind
         self.setWindowTitle(f"Add {self.plural} to {inst.name}")
         self.title_label.setText(f"Add {self.plural}")
-        self.source_row.setVisible(kind == "mod" and getattr(self.app.client, "has_curseforge", False))
+        self.source_row.setVisible(self.has_curseforge and kind != "world")
         if kind == "resourcepack":
             self.badge.setText(inst.game_version)
             self.badge.setToolTip(f"Only resource packs made for Minecraft {inst.game_version} are shown.")
+        elif kind == "world":
+            self.badge.setText(inst.game_version)
+            self.badge.setToolTip(f"Worlds from CurseForge made for Minecraft {inst.game_version} or older. Minecraft updates "
+                                  "an older world when you open it.")
         else:
             self.badge.setText(f"{inst.game_version} · {inst.loader_label}")
             self.badge.setToolTip(f"Only mods with a build for Minecraft {inst.game_version} on {inst.loader_label} "
                                   f"are shown." if kind == "mod" else
                                   f"Only shaders made for Minecraft {inst.game_version} are shown.")
-        self.search.setPlaceholderText(f"Search {self.source_name} {self.plural} for {inst.game_version}"
+        self.search.setPlaceholderText(f"Search {self.source_name} {self.plural}"
+                                       + (f" for {inst.game_version}" if kind != "world" else "")
                                        + (f" {inst.loader_label}" if kind == "mod" else ""))
-        # chips for this tab
+        self._make_chips()
+        self.detail.reset(f"Select a {self.noun} to see its details,\npick a version, and add it to the queue.")
+        self._update_notice()
+        self._update_bar()
+
+    def _make_chips(self) -> None:
+        """Category chips for this tab. For packs, shaders and worlds on CurseForge they're CurseForge's own categories,
+        which show up as soon as it has answered."""
+        kind = self.kind
+        chips = KIND_CATEGORIES[kind]
+        if self.searching_curseforge and kind != "mod":
+            chips = [("All", None)] + [(name, name) for name in self.cf_chips.get(kind, [])]
+            if kind not in self.cf_chips:
+                self._load_chips(kind)
         for b in self.chip_group.buttons():
             self.chip_group.removeButton(b)
             self.chip_flow.removeWidget(b)
             b.hide()
             b.setParent(None)  # gone right away (deleteLater alone can leave it on screen for a moment)
             b.deleteLater()
-        for i, (label, slug) in enumerate(KIND_CATEGORIES[kind]):
+        for i, (label, slug) in enumerate(chips):
             chip = QPushButton(label)
             chip.setObjectName("Chip")
             chip.setCheckable(True)
@@ -851,9 +880,15 @@ class BrowseModsDialog(QDialog):
             self.chip_group.addButton(chip)
             self.chip_flow.addWidget(chip)
         self.chips.updateGeometry()
-        self.detail.reset(f"Select a {self.noun} to see its details,\npick a version, and add it to the queue.")
-        self._update_notice()
-        self._update_bar()
+
+    def _load_chips(self, kind: str) -> None:
+        def got(names: list[str]) -> None:
+            if names:
+                self.cf_chips[kind] = names
+                if self.kind == kind and self.searching_curseforge:
+                    self._make_chips()
+        self.runner.run(lambda _p: self.app.client.categories_cf(kind), on_done=got, on_error=lambda _m: None,
+                        progress=lambda _t: None)
 
     def _kind_changed(self, index: int) -> None:
         self.kind = KINDS[index]
@@ -969,12 +1004,14 @@ class BrowseModsDialog(QDialog):
         self.loading = True
         token, offset, kind = self._token, self.offset, self.kind
         query, index, category = self.search.text().strip(), self.sort.currentData(), self.category()
-        loaders = compatible_loaders(self.inst.loader) if kind == "mod" else list(packlib.KINDS[kind].loaders)
-
         source = "curseforge" if self.searching_curseforge else "modrinth"
+        # CurseForge's shaders don't say which shader mod they're for, and worlds for older versions work too
+        loaders = compatible_loaders(self.inst.loader) if kind == "mod" else \
+            [] if source == "curseforge" else list(packlib.KINDS[kind].loaders)
+        version = self.inst.game_version if kind != "world" else None
 
         def work(progress):
-            return self.app.client.search(query, loaders, self.inst.game_version, self.PAGE_SIZE, offset,
+            return self.app.client.search(query, loaders, version, self.PAGE_SIZE, offset,
                                           index=index, category=category, project_type=kind, source=source)
 
         self.runner.run(work, on_done=lambda res: self._got_page(token, res),
@@ -1002,8 +1039,12 @@ class BrowseModsDialog(QDialog):
             self.loading = False
             self.status.setText(f"Couldn't reach {self.source_name}: {msg}")
 
+    def _too_new(self, hit: dict) -> bool:
+        """A world that's only for versions newer than the instance's: Minecraft can't open it here."""
+        return self.kind == "world" and not self.app.packs.fits(self.inst, hit.get("versions") or [])
+
     def _visible(self, hit: dict) -> bool:
-        return not (self.hide_installed.isChecked() and hit["project_id"] in self.installed_ids)
+        return not self._too_new(hit) and not (self.hide_installed.isChecked() and hit["project_id"] in self.installed_ids)
 
     def _add_items(self, hits: list[dict]) -> None:
         for h in hits:
@@ -1028,14 +1069,17 @@ class BrowseModsDialog(QDialog):
         if self.loading and not self.hits:
             return
         shown = self.list.count()
-        hidden = len(self.hits) - shown
+        too_new = sum(1 for h in self.hits if self._too_new(h))
+        hidden = len(self.hits) - shown - too_new
         if not self.hits:
             q = self.search.text().strip()
             self.status.setText(f"No {self.plural} match “{q}” for {self.target_text}." if q
                                 else f"No {self.plural} found for {self.target_text}.")
         else:
-            more = f"{self.total:,} {self.noun if self.total == 1 else self.plural} for {self.target_text}"
-            self.status.setText(more + (f" · {hidden} installed hidden" if hidden else ""))
+            where = "on CurseForge" if self.kind == "world" else f"for {self.target_text}"
+            more = f"{self.total:,} {self.noun if self.total == 1 else self.plural} {where}"
+            self.status.setText(more + (f" · {hidden} installed hidden" if hidden else "")
+                                + (f" · {too_new} for a newer Minecraft hidden" if too_new else ""))
 
     def _scrolled(self, value: int) -> None:
         bar = self.list.verticalScrollBar()
@@ -1075,6 +1119,7 @@ class BrowseModsDialog(QDialog):
             self.queue_label.setText(f"{self._count(n)} queued: {names}{extra}")
             self.queue_hint.setText(
                 "Anything they require is added automatically." if self.kind == "mod" else
+                "Minecraft updates a world from an older version when you open it." if self.kind == "world" else
                 f"{'It goes' if n == 1 else 'They go'} in this instance's {packlib.KINDS[self.kind].folder} folder.")
         else:
             self.queue_label.setText(f"Click + Add on any {self.noun} to queue it.")
@@ -1115,14 +1160,20 @@ class BrowseModsDialog(QDialog):
             if kind == self.kind:
                 self._update_bar(f"✓ Installed {len(report.installed)}: {', '.join(report.installed)}"
                                  if report.installed else None)
+            if report.installed:
+                self.app.notify("installs", f"Installed {len(report.installed)} "
+                                f"{self.noun if len(report.installed) == 1 else self.plural}", inst.name)
             if report.failed or report.missing_deps:
                 QMessageBox.warning(self, "Craftd", report.summary())
             if report.manual:
                 from .manualdl import offer
 
                 def added(_item):
-                    self.changed = True
-                    self._load_installed("mod")
+                    if kind == "mod":
+                        self.changed = True
+                    else:
+                        self.packs_changed = True
+                    self._load_installed(kind)
                 offer(self, report.manual, on_added=added)
             self._load_installed(kind)
             self.detail.refresh_state()

@@ -47,6 +47,12 @@ class Settings:
     check_waitlist_on_start: bool = True
     backup_worlds_on_version_change: bool = True  # 1.6.2: zip an instance's worlds before its version changes
     open_log_on_launch: bool = True  # 1.6.3: show Logs → Game Log when a game starts (like Prism's console)
+    check_mods_before_launch: bool = True  # 1.9.0: find missing or mismatched mods before the game crashes
+    # 1.9.0: Windows notifications, only while Craftd isn't in front
+    notify_installs: bool = True
+    notify_crashes: bool = True
+    notify_updates: bool = True
+    discord_status: bool = False  # 1.9.0: show the instance you're playing on Discord
     prism_folder: str = ""  # "" = find Prism's instances folder automatically
     multimc_folder: str = ""  # MultiMC is portable, so this is set by the user (Settings or Import from)
     last_launcher: str = "prism"  # the launcher picked last in "Move to Prism/MultiMC…"
@@ -64,6 +70,7 @@ class Settings:
     stable_first: bool = True  # pick full releases over betas when both exist
     auto_dependencies: bool = True
     hide_installed: bool = True  # in Add from Modrinth
+    check_updates_on_start: bool = True  # 1.9.0: the update badges on the instances
     # Carry Over defaults
     carry_copy_local: bool = False
     carry_packs: bool = True

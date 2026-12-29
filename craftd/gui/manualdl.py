@@ -41,7 +41,7 @@ class ManualDownloadsDialog(QDialog):
         intro = QLabel((f"The author of {items[0].title} only allows downloads from the CurseForge website. Open its "
                         f"page and download the file there: Craftd picks it up from {where} by itself. You can also "
                         f"drop the file on this window." if one else
-                        f"The authors of these {len(items)} mods only allow downloads from the CurseForge website. "
+                        f"The authors of these {len(items)} files only allow downloads from the CurseForge website. "
                         f"Open each page and download the file there: Craftd picks them up from {where} by itself. "
                         f"You can also drop the files on this window."))
         intro.setWordWrap(True)
@@ -99,6 +99,11 @@ class ManualDownloadsDialog(QDialog):
         if not left:
             self.timer.stop()
 
+    def _couldnt(self, exc: Exception) -> None:
+        """A world's zip that can't be unpacked: say so once, and stop looking for it."""
+        self.timer.stop()
+        QMessageBox.warning(self, "Craftd", f"Couldn't add it: {exc}")
+
     def _added(self, items: list[ManualFile]) -> None:
         for item in items:
             if self.on_added:
@@ -107,7 +112,10 @@ class ManualDownloadsDialog(QDialog):
             self.refresh()
 
     def scan(self) -> None:
-        self._added(pick_up(self.items, self.folders))
+        try:
+            self._added(pick_up(self.items, self.folders))
+        except (OSError, ValueError) as exc:
+            self._couldnt(exc)
 
     def open_page(self, item: ManualFile) -> None:
         if item.page_url:
@@ -118,7 +126,11 @@ class ManualDownloadsDialog(QDialog):
             self.open_page(item)
 
     def add_paths(self, paths) -> list[ManualFile]:
-        added = [a for a in (add_file(self.items, Path(p)) for p in paths) if a]
+        try:
+            added = [a for a in (add_file(self.items, Path(p)) for p in paths) if a]
+        except (OSError, ValueError) as exc:
+            self._couldnt(exc)
+            return []
         self._added(added)
         return added
 

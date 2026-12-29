@@ -45,7 +45,14 @@ class FakeCurseForge:
         self.headers, self.proxies = {}, {}
         self.categories = [{"id": 6814, "name": "Performance", "classId": 6}, {"id": 412, "name": "Technology", "classId": 6},
                            {"id": 5191, "name": "Utility & QoL", "classId": 6}, {"id": 421, "name": "API and Library",
-                                                                                   "classId": 6}]
+                                                                                   "classId": 6}] + [
+            {"id": 393, "name": "16x", "classId": 12}, {"id": 395, "name": "64x", "classId": 12},
+            {"id": 5244, "name": "Font Packs", "classId": 12}, {"id": 394, "name": "32x", "classId": 12},
+            {"id": 404, "name": "Animated", "classId": 12}, {"id": 6553, "name": "Realistic", "classId": 6552},
+            {"id": 253, "name": "Parkour", "classId": 17}, {"id": 248, "name": "Adventure", "classId": 17}]
+        self.classes = [{"id": i, "name": n, "slug": s, "isClass": True} for i, n, s in (
+            (6, "Mods", "mc-mods"), (12, "Resource Packs", "texture-packs"), (17, "Worlds", "worlds"),
+            (4471, "Modpacks", "modpacks"), (6552, "Shaders", "shaders"))]
 
     # ---- the catalogue ----------------------------------------------------------------------------------
     def add_mod(self, mod_id: int, name: str, slug: str, class_id: int = 6, distribute: bool = True,
@@ -62,6 +69,7 @@ class FakeCurseForge:
     def add_file(self, mod_id: int, number: str, game_versions: list[str], loaders: list[str],
                  content: bytes | None = None, release: int = 1, deps: list[tuple[int, int]] | None = None,
                  file_name: str | None = None) -> dict:
+        """content: a mod jar is made up unless it's given (packs and worlds are zips)."""
         mod = self.mods_db[mod_id]
         self._next_file += 1
         self._day += 1
@@ -104,6 +112,8 @@ class FakeCurseForge:
         body = json or {}
         if method == "GET" and path == "/v1/games/432":
             return FakeResponse(200, {"data": {"id": 432, "name": "Minecraft", "apiStatus": 2}})
+        if method == "GET" and path == "/v1/categories" and params.get("classesOnly"):
+            return FakeResponse(200, {"data": self.classes})
         if method == "GET" and path == "/v1/categories":
             return FakeResponse(200, {"data": [c for c in self.categories if c["classId"] == params.get("classId")]})
         if method == "GET" and path == "/v1/mods/search":
